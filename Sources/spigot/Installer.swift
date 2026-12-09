@@ -668,10 +668,9 @@ struct ArtifactOutcome: Equatable {
 }
 
 /// One summary line: a green ✓ on install (or green 🗑️ on removal;
-/// red ✗ on failure either way), the bracketed artifact kind, and the
-/// artifact's name in bold — app artifacts in green, executables in
-/// blue with a trailing `*` — e.g. `✓ [app] Herdr.app` on install,
-/// `🗑️ [binary] herdr-app*` on removal.
+/// red ✗ on failure either way) followed by the artifact's name in
+/// bold — app artifacts in green, executables in blue with a trailing
+/// `*` — e.g. `✓ Herdr.app` on install, `🗑️ herdr-app*` on removal.
 func formatArtifactOutcome(_ outcome: ArtifactOutcome, removing: Bool = false) -> String {
     let symbol: String
     if outcome.succeeded {
@@ -687,7 +686,7 @@ func formatArtifactOutcome(_ outcome: ArtifactOutcome, removing: Bool = false) -
         isExecutable: outcome.isExecutable,
         bold: true
     )
-    return "\(symbol) [\(outcome.kind)] \(name)"
+    return "\(symbol) \(name)"
 }
 
 /// Extracts (or for .pkg, locates) a downloaded cask and installs each of its

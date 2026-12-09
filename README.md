@@ -36,8 +36,8 @@ install finishes, the spinner is replaced by a summary list on stdout, one
 line per artifact:
 
 ```
-✓ [app] Herdr.app
-✓ [binary] herdr-app*
+✓ Herdr.app
+✓ herdr-app*
 ```
 
 App artifact names are shown in green and executables in blue with a

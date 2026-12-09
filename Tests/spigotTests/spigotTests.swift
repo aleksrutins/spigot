@@ -397,29 +397,34 @@ private func tokenMatchesNoThrow(query: String, token: String) -> Bool {
     let green = "\u{1B}[32m", blue = "\u{1B}[34m", red = "\u{1B}[31m", bold = "\u{1B}[1m", reset = "\u{1B}[0m"
     #expect(
         formatArtifactOutcome(ArtifactOutcome(kind: "app", name: "Herdr.app", succeeded: true))
-            == "\(green)✓\(reset) [app] \(bold)\(green)Herdr.app\(reset)"
+            == "\(green)✓\(reset) \(bold)\(green)Herdr.app\(reset)"
     )
     #expect(
         formatArtifactOutcome(ArtifactOutcome(kind: "binary", name: "herdr-app", succeeded: true))
-            == "\(green)✓\(reset) [binary] \(bold)\(blue)herdr-app*\(reset)"
+            == "\(green)✓\(reset) \(bold)\(blue)herdr-app*\(reset)"
     )
     #expect(
         formatArtifactOutcome(ArtifactOutcome(kind: "font", name: "Foo.ttf", succeeded: false))
-            == "\(red)✗\(reset) [font] \(bold)Foo.ttf\(reset)"
+            == "\(red)✗\(reset) \(bold)Foo.ttf\(reset)"
     )
     #expect(
         formatArtifactOutcome(ArtifactOutcome(kind: "installer", name: "Adobe AIR Installer", succeeded: true, isExecutable: true))
-            == "\(green)✓\(reset) [installer] \(bold)\(blue)Adobe AIR Installer*\(reset)"
+            == "\(green)✓\(reset) \(bold)\(blue)Adobe AIR Installer*\(reset)"
     )
     // Removal replaces the checkmark with a trash can; failures stay ✗.
     #expect(
         formatArtifactOutcome(ArtifactOutcome(kind: "binary", name: "herdr-app", succeeded: true), removing: true)
-            == "\(green)🗑️\(reset) [binary] \(bold)\(blue)herdr-app*\(reset)"
+            == "\(green)🗑️\(reset) \(bold)\(blue)herdr-app*\(reset)"
     )
     #expect(
         formatArtifactOutcome(ArtifactOutcome(kind: "app", name: "Herdr.app", succeeded: false), removing: true)
-            == "\(red)✗\(reset) [app] \(bold)\(green)Herdr.app\(reset)"
+            == "\(red)✗\(reset) \(bold)\(green)Herdr.app\(reset)"
     )
+    // No bracketed artifact type is shown in any case.
+    for removing in [false, true] {
+        let line = formatArtifactOutcome(ArtifactOutcome(kind: "app", name: "Herdr.app", succeeded: true), removing: removing)
+        #expect(!line.contains("[app]"))
+    }
 }
 
 @Test func artifactKindIgnoresTargetCompanionKey() throws {
