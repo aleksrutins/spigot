@@ -1,0 +1,74 @@
+import Foundation
+
+enum CLI {
+    /// Runs the command described by `arguments` (`argv`, including argv[0])
+    /// and returns the process exit code.
+    static func run(arguments: [String]) async -> Int32 {
+        #if !os(macOS)
+        stdoutLine("spigot only works on macOS.")
+        return 1
+        #endif
+
+        // The Bash version also required curl, jq, coreutils' basename and
+        // perl's shasum; the Swift version only needs macOS's own `ditto`
+        // (for copying app bundles and extracting zips).
+        guard FileManager.default.isExecutableFile(atPath: SystemTool.ditto) else {
+            stdoutLine(
+                "Required utility \(Format.boldText("ditto")) not found. "
+                    + "On most systems, it can be installed from the \(Format.boldText("macOS")) package."
+            )
+            return 1
+        }
+
+        let programName = arguments.first ?? "spigot"
+        let command = arguments.count > 1 ? arguments[1] : ""
+        let argument = arguments.count > 2 ? arguments[2] : ""
+
+        let api = BrewAPI()
+        let cache = CachePaths.fromEnvironment()
+
+        func requireArgument() -> Bool {
+            !argument.isEmpty
+        }
+
+        do {
+            switch command {
+            case "info", "in":
+                guard requireArgument() else {
+                    stdoutWrite(formatHelp(programName: programName))
+                    return 1
+                }
+                try await runInfo(name: argument, api: api)
+            case "install", "i":
+                guard requireArgument() else {
+                    stdoutWrite(formatHelp(programName: programName))
+                    return 1
+                }
+                try await runInstall(name: argument, api: api, cache: cache)
+            case "search", "s":
+                guard requireArgument() else {
+                    stdoutWrite(formatHelp(programName: programName))
+                    return 1
+                }
+                try await runSearch(query: argument, api: api)
+            default:
+                stdoutWrite(formatHelp(programName: programName))
+                return 0
+            }
+            return 0
+        } catch let error as SpigotError {
+            renderError(error)
+            return 1
+        } catch {
+            stderrLine("\(error)")
+            return 1
+        }
+    }
+}
+
+@main
+struct SpigotMain {
+    static func main() async {
+        Foundation.exit(await CLI.run(arguments: CommandLine.arguments))
+    }
+}

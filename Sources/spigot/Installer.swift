@@ -1,0 +1,688 @@
+import CryptoKit
+import Foundation
+
+/// Paths of the cache directories under `~/.cache/spigot/`, mirroring the
+/// Bash version's `$HOME/.cache/spigot/...` layout. `HOME` is taken from the
+/// environment, as Bash used `$HOME` directly.
+struct CachePaths {
+    var home: String
+
+    static func fromEnvironment() -> CachePaths {
+        let home = ProcessInfo.processInfo.environment["HOME"]
+            ?? FileManager.default.homeDirectoryForCurrentUser.path
+        return CachePaths(home: home)
+    }
+
+    private var baseDirectory: String {
+        "\(home)/.cache/spigot"
+    }
+
+    /// The Spigot prefix under `~/.local/share/spigot`, used in place of
+    /// Homebrew's prefix: `$HOMEBREW_PREFIX/bin/herdr-app` in an artifact
+    /// target installs to `~/.local/share/spigot/bin/herdr-app`.
+    var spigotPrefix: String {
+        "\(home)/.local/share/spigot"
+    }
+
+    func downloadDirectory(for caskName: String) -> String {
+        joinPath(joinPath(baseDirectory, "dl"), caskName)
+    }
+
+    func extractDirectory(for caskName: String) -> String {
+        joinPath(joinPath(baseDirectory, "extract"), caskName)
+    }
+
+    func mountDirectory(for caskName: String) -> String {
+        joinPath(joinPath(baseDirectory, "mnt"), caskName)
+    }
+
+    /// The path a download is saved to, creating the download directory
+    /// first — the equivalent of the Bash `download_file_out` helper.
+    func downloadFilePath(for caskName: String, urlString: String) -> String {
+        let directory = downloadDirectory(for: caskName)
+        ensureDirectory(directory)
+        return joinPath(directory, downloadFileName(fromURL: urlString))
+    }
+}
+
+/// Absolute paths of the macOS system tools used for extraction and
+/// installation. (`ditto` is checked for at startup; the rest ship with
+/// every macOS install, as the Bash version assumed.)
+enum SystemTool {
+    static let ditto = "/usr/bin/ditto"
+    static let tar = "/usr/bin/tar"
+    static let hdiutil = "/usr/bin/hdiutil"
+    static let installer = "/usr/sbin/installer"
+    static let sudo = "/usr/bin/sudo"
+}
+
+@discardableResult
+func removePathIfExists(_ path: String) -> Bool {
+    try? FileManager.default.removeItem(atPath: path)
+    return !FileManager.default.fileExists(atPath: path)
+}
+
+@discardableResult
+func ensureDirectory(_ path: String) -> Bool {
+    try? FileManager.default.createDirectory(
+        atPath: path,
+        withIntermediateDirectories: true
+    )
+    return FileManager.default.fileExists(atPath: path)
+}
+
+enum ProcessStdin {
+    case inherit
+    case nullDevice
+    /// Bytes written to the process's stdin before it starts (used to answer
+    /// any `hdiutil` license-agreement prompt, like Bash's `yes |`).
+    case data(Data)
+}
+
+/// Runs a system tool synchronously and returns its exit status (1 if the
+/// process could not be started or did not exit normally).
+@discardableResult
+func runProcess(
+    _ executable: String,
+    arguments: [String],
+    stdin: ProcessStdin = .inherit,
+    stdoutToNull: Bool = false,
+    stderrToNull: Bool = false
+) -> Int32 {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: executable)
+    process.arguments = arguments
+
+    var stdinPipe: Pipe?
+    switch stdin {
+    case .inherit:
+        break
+    case .nullDevice:
+        process.standardInput = FileHandle.nullDevice
+    case .data(let data):
+        // Buffer the input before starting the process so writing it can
+        // never block or race with the process exiting. The data used here
+        // (repeated "y" answers) is far smaller than a pipe buffer.
+        let pipe = Pipe()
+        stdinPipe = pipe
+        process.standardInput = pipe
+        try? pipe.fileHandleForWriting.write(contentsOf: data)
+        try? pipe.fileHandleForWriting.close()
+    }
+
+    if stdoutToNull {
+        process.standardOutput = FileHandle.nullDevice
+    }
+    if stderrToNull {
+        process.standardError = FileHandle.nullDevice
+    }
+
+    do {
+        try process.run()
+    } catch {
+        return 1
+    }
+    _ = stdinPipe
+    process.waitUntilExit()
+    return process.terminationReason == .exit ? process.terminationStatus : 1
+}
+
+/// Runs a tool while capturing everything it writes to stdout (stderr is
+/// inherited, so errors remain visible). Output may be arbitrarily large:
+/// it is drained on a background queue while the process runs, so a full
+/// pipe buffer can never deadlock the pair.
+func runProcessCapturingStdout(
+    _ executable: String,
+    arguments: [String]
+) -> (status: Int32, stdout: Data) {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: executable)
+    process.arguments = arguments
+
+    let pipe = Pipe()
+    process.standardOutput = pipe
+
+    do {
+        try process.run()
+    } catch {
+        return (1, Data())
+    }
+
+    // Close our copy of the write end so the reader sees EOF when the
+    // process exits.
+    try? pipe.fileHandleForWriting.close()
+
+    final class DataBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = Data()
+
+        func set(_ data: Data) {
+            lock.lock()
+            value = data
+            lock.unlock()
+        }
+
+        func get() -> Data {
+            lock.lock()
+            defer { lock.unlock() }
+            return value
+        }
+    }
+
+    let box = DataBox()
+    let drained = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async {
+        box.set((try? pipe.fileHandleForReading.readToEnd()) ?? Data())
+        drained.signal()
+    }
+
+    process.waitUntilExit()
+    drained.wait()
+
+    let status = process.terminationReason == .exit ? process.terminationStatus : 1
+    return (status, box.get())
+}
+
+/// Streaming SHA-256 hex digest of a file (the equivalent of
+/// `shasum -a 256`), computed with CryptoKit.
+func sha256Hex(ofFileAt url: URL) throws -> String {
+    let handle = try FileHandle(forReadingFrom: url)
+    defer { try? handle.close() }
+
+    var hasher = SHA256()
+    while true {
+        let chunk = try handle.read(upToCount: 1 << 20)
+        guard let chunk, !chunk.isEmpty else { break }
+        hasher.update(data: chunk)
+    }
+    return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+}
+
+/// Renders one download-progress update for stderr, in the spirit of
+/// `curl -#`: `[\####------] 42%` when the size is known, or a byte count
+/// when it isn't (chunked responses, redirects).
+func downloadProgressText(totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) -> String {
+    if totalBytesExpectedToWrite > 0 {
+        let percent = min(100, max(0, Int(Double(totalBytesWritten) / Double(totalBytesExpectedToWrite) * 100)))
+        let width = 40
+        let filled = percent * width / 100
+        let bar = String(repeating: "#", count: filled) + String(repeating: "-", count: width - filled)
+        return "\r[\(bar)] \(percent)%"
+    }
+    let formatted: String
+    if totalBytesWritten < 1024 {
+        formatted = "\(totalBytesWritten) B"
+    } else if totalBytesWritten < 1024 * 1024 {
+        formatted = "\(totalBytesWritten / 1024) KB"
+    } else {
+        formatted = String(format: "%.1f MB", Double(totalBytesWritten) / 1_048_576)
+    }
+    return "\r\(formatted)"
+}
+
+/// Downloads `url` to `destination`, reporting progress on standard error.
+/// Follows redirects (the default for download tasks) and throws on any
+/// transport error; HTTP status is left for the caller to check.
+func downloadWithProgress(from url: URL, to destination: URL) async throws -> URLResponse {
+    let delegate = DownloadProgressDelegate(destination: destination)
+    let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
+    delegate.session = session
+
+    return try await withCheckedThrowingContinuation { continuation in
+        delegate.setContinuation(continuation)
+        session.downloadTask(with: url).resume()
+    }
+}
+
+/// `URLSessionDownloadDelegate` backing `downloadWithProgress`. URLSession
+/// calls these methods on its own serial delegate queue, while the
+/// continuation is installed from the caller's context, so shared state is
+/// guarded by a lock.
+final class DownloadProgressDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    private let destination: URL
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<URLResponse, Error>?
+    private var moveError: Error?
+    private var lastProgressText: String?
+    private var progressFinished = false
+
+    weak var session: URLSession?
+
+    init(destination: URL) {
+        self.destination = destination
+    }
+
+    func setContinuation(_ continuation: CheckedContinuation<URLResponse, Error>) {
+        lock.lock()
+        self.continuation = continuation
+        lock.unlock()
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didWriteData bytesWritten: Int64,
+        totalBytesWritten: Int64,
+        totalBytesExpectedToWrite: Int64
+    ) {
+        let text = downloadProgressText(
+            totalBytesWritten: totalBytesWritten,
+            totalBytesExpectedToWrite: totalBytesExpectedToWrite
+        )
+        lock.lock()
+        let shouldPrint = text != lastProgressText && !progressFinished
+        if shouldPrint {
+            lastProgressText = text
+        }
+        lock.unlock()
+        if shouldPrint {
+            stderrWrite(text)
+        }
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didFinishDownloadingTo location: URL
+    ) {
+        // The temporary file is only valid inside this callback, so move it
+        // to its destination now.
+        do {
+            removePathIfExists(destination.path)
+            try FileManager.default.moveItem(at: location, to: destination)
+        } catch {
+            lock.lock()
+            moveError = error
+            lock.unlock()
+        }
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didCompleteWithError error: Error?
+    ) {
+        lock.lock()
+        let continuation = self.continuation
+        self.continuation = nil
+        let moveError = self.moveError
+        let hadProgress = lastProgressText != nil
+        progressFinished = true
+        lock.unlock()
+
+        if hadProgress {
+            stderrWrite("\n")
+        }
+        session.finishTasksAndInvalidate()
+
+        guard let continuation else { return }
+        if let moveError {
+            continuation.resume(throwing: moveError)
+        } else if let error {
+            continuation.resume(throwing: error)
+        } else if let response = task.response {
+            continuation.resume(returning: response)
+        } else {
+            continuation.resume(throwing: URLError(.badServerResponse))
+        }
+    }
+}
+
+/// Downloads a cask file into the cache and verifies its checksum.
+/// Returns the path of the downloaded file.
+func downloadCask(
+    caskName: String,
+    urlString: String,
+    sha256: String?,
+    cache: CachePaths
+) async throws -> String {
+    let downloadOut = cache.downloadFilePath(for: caskName, urlString: urlString)
+
+    stdoutLine("Downloading \(urlString)")
+    guard let url = URL(string: urlString) else {
+        throw SpigotError.downloadFailed
+    }
+
+    do {
+        let response = try await downloadWithProgress(
+            from: url,
+            to: URL(fileURLWithPath: downloadOut)
+        )
+        guard
+            let httpResponse = response as? HTTPURLResponse,
+            (200..<300).contains(httpResponse.statusCode)
+        else {
+            removePathIfExists(downloadOut)
+            throw SpigotError.downloadFailed
+        }
+    } catch let error as SpigotError {
+        throw error
+    } catch {
+        removePathIfExists(downloadOut)
+        throw SpigotError.downloadFailed
+    }
+
+    stdoutFragment("Checking signature... ")
+
+    // As in the Bash version, the download happens before the checksum is
+    // even consulted, so a `no_check` cask is downloaded and then refused.
+    if sha256 == "no_check" {
+        throw SpigotError.noChecksum
+    }
+
+    let expected = (sha256 ?? "").lowercased()
+    let actual = try? sha256Hex(ofFileAt: URL(fileURLWithPath: downloadOut))
+    guard !expected.isEmpty, actual == expected else {
+        throw SpigotError.checksumMismatch
+    }
+    stdoutLine("ok")
+    return downloadOut
+}
+
+/// Copies a file or bundle (app, font, plugin, ...) into place with
+/// `ditto`, which preserves symlinks, extended attributes, resource forks
+/// and permissions. A plain `cp -r` can flatten framework symlinks or merge
+/// into an old copy, either of which can break code signing ("app is
+/// damaged"). The new copy is staged first so a failed copy can't leave
+/// you with nothing installed.
+func installByCopying(source: String, destination: String) -> Int32 {
+    let parent = (destination as NSString).deletingLastPathComponent
+    if !parent.isEmpty {
+        ensureDirectory(parent)
+    }
+
+    let stage = destination + ".spigot-new"
+
+    removePathIfExists(stage)
+    guard runProcess(SystemTool.ditto, arguments: [source, stage]) == 0 else {
+        removePathIfExists(stage)
+        return 1
+    }
+    removePathIfExists(destination)
+    do {
+        try FileManager.default.moveItem(atPath: stage, toPath: destination)
+        return 0
+    } catch {
+        return 1
+    }
+}
+
+func installApp(source: String, destination: String) -> Int32 {
+    installByCopying(source: source, destination: destination)
+}
+
+/// Removes an existing file or symlink at `path` (never a directory)
+/// so a link or wrapper can be put in its place. Returns false when a
+/// directory is in the way.
+func removeExistingNonDirectory(_ path: String) -> Bool {
+    if (try? FileManager.default.destinationOfSymbolicLink(atPath: path)) != nil {
+        removePathIfExists(path)
+        return true
+    }
+    var isDirectory: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else {
+        return true
+    }
+    if isDirectory.boolValue {
+        return false
+    }
+    removePathIfExists(path)
+    return true
+}
+
+/// Installs a symlink at `destination` pointing to `source`, as Homebrew
+/// does for `binary`/`manpage`/completion artifacts that live inside an
+/// installed app. A source under `/Applications` may not exist yet when
+/// the link is created (the `app` artifact may come later in the list),
+/// so a dangling link into the app directory is tolerated; a missing
+/// source anywhere else is a failure.
+func installByLinking(source: String, destination: String) -> Int32 {
+    if !FileManager.default.fileExists(atPath: source),
+       !source.hasPrefix("/Applications/") {
+        return 1
+    }
+
+    let parent = (destination as NSString).deletingLastPathComponent
+    if !parent.isEmpty {
+        ensureDirectory(parent)
+    }
+    guard removeExistingNonDirectory(destination) else {
+        return 1
+    }
+    do {
+        try FileManager.default.createSymbolicLink(atPath: destination, withDestinationPath: source)
+        return 0
+    } catch {
+        return 1
+    }
+}
+
+/// Writes a `command_wrapper` shell script to its destination, executable.
+func installCommandWrapper(_ plan: CommandWrapperPlan) -> Int32 {
+    let destination = plan.destinationPath
+    let parent = (destination as NSString).deletingLastPathComponent
+    if !parent.isEmpty {
+        ensureDirectory(parent)
+    }
+    guard removeExistingNonDirectory(destination) else {
+        return 1
+    }
+    do {
+        try Data(plan.script.utf8).write(to: URL(fileURLWithPath: destination))
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o755],
+            ofItemAtPath: destination
+        )
+        return 0
+    } catch {
+        return 1
+    }
+}
+
+/// Runs a cask's `installer` script artifact, via sudo when it asks for it.
+func runInstallerScript(_ plan: InstallerScriptPlan) -> Int32 {
+    let stdin: ProcessStdin = plan.inputData.map { ProcessStdin.data($0) } ?? .inherit
+    if plan.useSudo {
+        return runProcess(
+            SystemTool.sudo,
+            arguments: [plan.executablePath] + plan.arguments,
+            stdin: stdin,
+            stderrToNull: plan.suppressStderr
+        )
+    }
+    return runProcess(
+        plan.executablePath,
+        arguments: plan.arguments,
+        stdin: stdin,
+        stderrToNull: plan.suppressStderr
+    )
+}
+
+/// Runs each generated-completion command and writes its output to the
+/// completion destination for its shell.
+func installCompletions(_ commands: [CompletionCommand]) -> Int32 {
+    var status: Int32 = 0
+    for command in commands {
+        let result = runProcessCapturingStdout(command.executablePath, arguments: command.arguments)
+        guard result.status == 0, !result.stdout.isEmpty else {
+            status = 1
+            continue
+        }
+
+        let destination = command.destinationPath
+        let parent = (destination as NSString).deletingLastPathComponent
+        if !parent.isEmpty {
+            ensureDirectory(parent)
+        }
+        guard removeExistingNonDirectory(destination) else {
+            status = 1
+            continue
+        }
+        do {
+            try result.stdout.write(to: URL(fileURLWithPath: destination))
+        } catch {
+            status = 1
+        }
+    }
+    return status
+}
+
+/// Extracts (or for .pkg, locates) a downloaded cask and installs each of its
+/// artifacts, printing one status line per artifact. Throws immediately on
+/// extraction/mount/unsupported-download failures; throws
+/// `artifactInstallFailed` at the end if any single artifact failed.
+func extractAndInstallArtifacts(
+    caskName: String,
+    urlString: String,
+    artifacts: [JSONValue],
+    cache: CachePaths
+) throws {
+    let downloadOut = cache.downloadFilePath(for: caskName, urlString: urlString)
+    let fileName = downloadFileName(fromURL: urlString)
+    guard let format = downloadFormat(fileName: fileName, fileURL: URL(fileURLWithPath: downloadOut)) else {
+        throw SpigotError.unsupportedDownload(fileName)
+    }
+
+    var extractOut: String = ""
+    var mounted = false
+    // Detach a mounted DMG no matter how artifact installation ends.
+    defer {
+        if mounted {
+            runProcess(SystemTool.hdiutil, arguments: ["detach", extractOut, "-quiet"])
+        }
+    }
+
+    switch format {
+    case .zip:
+        extractOut = cache.extractDirectory(for: caskName)
+        removePathIfExists(extractOut)
+        ensureDirectory(extractOut)
+        // `ditto` matches what Archive Utility does and keeps bundles intact.
+        guard runProcess(SystemTool.ditto, arguments: ["-x", "-k", downloadOut, extractOut]) == 0 else {
+            throw SpigotError.extractionFailed(fileName)
+        }
+    case .tarGzip:
+        extractOut = cache.extractDirectory(for: caskName)
+        removePathIfExists(extractOut)
+        ensureDirectory(extractOut)
+        guard runProcess(SystemTool.tar, arguments: ["-C", extractOut, "-xzf", downloadOut]) == 0 else {
+            throw SpigotError.extractionFailed(fileName)
+        }
+    case .dmg:
+        extractOut = cache.mountDirectory(for: caskName)
+        ensureDirectory(extractOut)
+        // Mount at a path we choose (volume names often differ from the file
+        // name). The piped "y" answers handle any license agreement prompt,
+        // like Bash's `yes | hdiutil attach ...`.
+        let answers = Data(String(repeating: "y\n", count: 1000).utf8)
+        let status = runProcess(
+            SystemTool.hdiutil,
+            arguments: ["attach", "-nobrowse", "-readonly", "-mountpoint", extractOut, downloadOut],
+            stdin: .data(answers),
+            stdoutToNull: true,
+            stderrToNull: true
+        )
+        guard status == 0 else {
+            throw SpigotError.mountFailed(fileName)
+        }
+        mounted = true
+    case .pkg:
+        // The download itself is the installer.
+        extractOut = (downloadOut as NSString).deletingLastPathComponent
+    }
+
+    let artifactPaths = ArtifactPaths(
+        extractDirectory: extractOut,
+        caskName: caskName,
+        home: cache.home,
+        spigotPrefix: cache.spigotPrefix
+    )
+
+    var failed = false
+
+    for artifact in artifacts {
+        let kind = artifactKind(artifact)
+        if isSilentArtifactKind(kind) {
+            continue
+        }
+
+        let status: Int32
+        switch kind {
+        case "pkg":
+            let packageFile = pkgFile(from: artifact) ?? ""
+            stdoutFragment("\(Format.bold)install\(Format.reset)\t\(packageFile) ")
+            status = runProcess(
+                SystemTool.sudo,
+                arguments: [
+                    SystemTool.installer, "-pkg", joinPath(extractOut, packageFile), "-target", "/",
+                ],
+                stdin: .nullDevice,
+                stdoutToNull: true
+            )
+        case "app":
+            guard let plan = appInstallPlan(from: artifact) else {
+                stdoutFragment("\(Format.bold)app\(Format.reset)\tnull")
+                status = 1
+                break
+            }
+            stdoutFragment("\(Format.bold)app\(Format.reset)\t\(plan.source)")
+            status = installApp(
+                source: joinPath(extractOut, plan.source),
+                destination: joinPath("/Applications", plan.destinationName)
+            )
+        case "binary", "manpage", "bash_completion", "zsh_completion", "fish_completion",
+             "font", "suite", "qlplugin", "prefpane", "screen_saver", "service",
+             "dictionary", "keyboard_layout", "input_method", "colorpicker",
+             "audio_unit_plugin", "vst_plugin", "vst3_plugin", "app_image", "artifact":
+            guard let plan = genericArtifactPlan(from: artifact, paths: artifactPaths) else {
+                stdoutFragment("\(Format.bold)unknown\(Format.reset)\t\(artifact.jsonString()) ")
+                status = 1
+                break
+            }
+            stdoutFragment("\(Format.bold)\(kind)\(Format.reset)\t\(plan.sourceRaw)")
+            status = plan.action == .link
+                ? installByLinking(source: plan.sourcePath, destination: plan.destinationPath)
+                : installByCopying(source: plan.sourcePath, destination: plan.destinationPath)
+        case "command_wrapper":
+            guard let plan = commandWrapperPlan(from: artifact, paths: artifactPaths) else {
+                stdoutFragment("\(Format.bold)unknown\(Format.reset)\t\(artifact.jsonString()) ")
+                status = 1
+                break
+            }
+            stdoutFragment("\(Format.bold)command_wrapper\(Format.reset)\t\(plan.name)")
+            status = installCommandWrapper(plan)
+        case "installer":
+            if let plan = installerScriptPlan(from: artifact, paths: artifactPaths) {
+                stdoutFragment("\(Format.bold)installer\(Format.reset)\t\(plan.executableRaw)")
+                status = runInstallerScript(plan)
+            } else {
+                // Manual installers can't be driven automatically.
+                stdoutFragment("\(Format.bold)unknown\(Format.reset)\t\(artifact.jsonString()) ")
+                status = 1
+            }
+        case "generate_completions_from_executable":
+            if let commands = generateCompletionsPlan(from: artifact, paths: artifactPaths) {
+                let sourceDisplay = artifact.asObject?[kind]?.asArray?.first?.asString ?? kind
+                stdoutFragment("\(Format.bold)\(kind)\(Format.reset)\t\(sourceDisplay)")
+                status = installCompletions(commands)
+            } else {
+                stdoutFragment("\(Format.bold)unknown\(Format.reset)\t\(artifact.jsonString()) ")
+                status = 1
+            }
+        default:
+            stdoutFragment("\(Format.bold)unknown\(Format.reset)\t\(artifact.jsonString()) ")
+            status = 1
+        }
+
+        if status != 0 {
+            stdoutLine(" \(Format.bold)not ok\(Format.reset)")
+            failed = true
+        } else {
+            stdoutLine(" \(Format.bold)ok\(Format.reset)")
+        }
+    }
+
+    if failed {
+        throw SpigotError.artifactInstallFailed
+    }
+}
