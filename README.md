@@ -30,6 +30,16 @@ exactly as in the original Bash version, and are SHA-256 verified against
 the checksum published by Homebrew before anything is installed. Casks that
 publish no checksum (`no_check`) are refused, as before.
 
+Casks whose URL is a Git repository (all 536 in the tap are font casks
+cloning e.g. `google/fonts.git` with `sha256: "no_check"`) are cloned
+rather than downloaded as a file: a shallow clone of the `url_specs`
+branch, sparse when the cask only stages part of the repo (`only_path`,
+as the Google Fonts casks do with e.g. `ofl/literata` — so
+`font-literata` fetches a few MB, not the whole fonts repo). Artifact
+sources are then relative to the `only_path` subdirectory. There is no
+checksum to verify for a moving Git HEAD, so the signature step is
+skipped for these.
+
 Besides `app` and `pkg` artifacts, spigot installs the other file-based
 artifact kinds — `binary`, `manpage`, shell completions (including
 completions generated from the executable), `font`, `suite`, `qlplugin`,

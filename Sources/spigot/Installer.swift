@@ -54,6 +54,7 @@ enum SystemTool {
     static let hdiutil = "/usr/bin/hdiutil"
     static let installer = "/usr/sbin/installer"
     static let sudo = "/usr/bin/sudo"
+    static let git = "/usr/bin/git"
 }
 
 @discardableResult
@@ -527,6 +528,61 @@ func installCompletions(_ commands: [CompletionCommand]) -> Int32 {
     return status
 }
 
+/// Clones a Git download into `destination` (replacing anything there).
+/// When only part of the repo is needed, the clone is partial and sparse
+/// (`--filter=blob:none --sparse`, then `sparse-checkout set`), so e.g.
+/// one family out of `google/fonts` downloads in seconds instead of
+/// pulling the whole repository. Servers that reject partial-clone
+/// filters fall back to a plain shallow clone. Clone progress/errors are
+/// inherited on stderr.
+func cloneFromGit(
+    _ info: GitDownloadInfo,
+    to destination: String,
+    sparseDirectories: [String]
+) -> Int32 {
+    func cloneArguments(sparse: Bool) -> [String] {
+        var arguments = ["clone", "--depth", "1"]
+        if let branch = info.branch {
+            arguments += ["--branch", branch]
+        }
+        if sparse {
+            arguments += ["--filter=blob:none", "--sparse"]
+        }
+        arguments += [info.url, destination]
+        return arguments
+    }
+
+    removePathIfExists(destination)
+
+    let sparse = !sparseDirectories.isEmpty
+    var status = runProcess(SystemTool.git, arguments: cloneArguments(sparse: sparse))
+
+    if status == 0, sparse {
+        status = runProcess(
+            SystemTool.git,
+            arguments: ["-C", destination, "sparse-checkout", "set"] + sparseDirectories
+        )
+    }
+
+    if status != 0, sparse {
+        removePathIfExists(destination)
+        status = runProcess(SystemTool.git, arguments: cloneArguments(sparse: false))
+    }
+
+    if status == 0, let revision = info.revision {
+        status = runProcess(SystemTool.git, arguments: ["-C", destination, "checkout", revision])
+        if status != 0 {
+            _ = runProcess(
+                SystemTool.git,
+                arguments: ["-C", destination, "fetch", "--depth", "1", "origin", revision]
+            )
+            status = runProcess(SystemTool.git, arguments: ["-C", destination, "checkout", "FETCH_HEAD"])
+        }
+    }
+
+    return status
+}
+
 /// Extracts (or for .pkg, locates) a downloaded cask and installs each of its
 /// artifacts, printing one status line per artifact. Throws immediately on
 /// extraction/mount/unsupported-download failures; throws
@@ -535,13 +591,10 @@ func extractAndInstallArtifacts(
     caskName: String,
     urlString: String,
     artifacts: [JSONValue],
-    cache: CachePaths
+    cache: CachePaths,
+    gitDownload: GitDownloadInfo? = nil
 ) throws {
-    let downloadOut = cache.downloadFilePath(for: caskName, urlString: urlString)
     let fileName = downloadFileName(fromURL: urlString)
-    guard let format = downloadFormat(fileName: fileName, fileURL: URL(fileURLWithPath: downloadOut)) else {
-        throw SpigotError.unsupportedDownload(fileName)
-    }
 
     var extractOut: String = ""
     var mounted = false
@@ -552,43 +605,63 @@ func extractAndInstallArtifacts(
         }
     }
 
-    switch format {
-    case .zip:
-        extractOut = cache.extractDirectory(for: caskName)
-        removePathIfExists(extractOut)
-        ensureDirectory(extractOut)
-        // `ditto` matches what Archive Utility does and keeps bundles intact.
-        guard runProcess(SystemTool.ditto, arguments: ["-x", "-k", downloadOut, extractOut]) == 0 else {
-            throw SpigotError.extractionFailed(fileName)
-        }
-    case .tarGzip:
-        extractOut = cache.extractDirectory(for: caskName)
-        removePathIfExists(extractOut)
-        ensureDirectory(extractOut)
-        guard runProcess(SystemTool.tar, arguments: ["-C", extractOut, "-xzf", downloadOut]) == 0 else {
-            throw SpigotError.extractionFailed(fileName)
-        }
-    case .dmg:
-        extractOut = cache.mountDirectory(for: caskName)
-        ensureDirectory(extractOut)
-        // Mount at a path we choose (volume names often differ from the file
-        // name). The piped "y" answers handle any license agreement prompt,
-        // like Bash's `yes | hdiutil attach ...`.
-        let answers = Data(String(repeating: "y\n", count: 1000).utf8)
-        let status = runProcess(
-            SystemTool.hdiutil,
-            arguments: ["attach", "-nobrowse", "-readonly", "-mountpoint", extractOut, downloadOut],
-            stdin: .data(answers),
-            stdoutToNull: true,
-            stderrToNull: true
+    if let gitDownload {
+        // Clone (sparsely when only part of the repo is staged) instead of
+        // extracting a downloaded file. With an `only_path`, artifact
+        // sources are relative to that subdirectory of the clone.
+        let cloneDirectory = cache.extractDirectory(for: caskName)
+        let sparseDirectories = gitSparseCheckoutDirectories(
+            in: artifacts,
+            onlyPath: gitDownload.onlyPath
         )
-        guard status == 0 else {
-            throw SpigotError.mountFailed(fileName)
+        guard cloneFromGit(gitDownload, to: cloneDirectory, sparseDirectories: sparseDirectories) == 0 else {
+            throw SpigotError.extractionFailed(fileName)
         }
-        mounted = true
-    case .pkg:
-        // The download itself is the installer.
-        extractOut = (downloadOut as NSString).deletingLastPathComponent
+        extractOut = gitDownload.onlyPath.map { joinPath(cloneDirectory, $0) } ?? cloneDirectory
+    } else {
+        let downloadOut = cache.downloadFilePath(for: caskName, urlString: urlString)
+        guard let format = downloadFormat(fileName: fileName, fileURL: URL(fileURLWithPath: downloadOut)) else {
+            throw SpigotError.unsupportedDownload(fileName)
+        }
+
+        switch format {
+        case .zip:
+            extractOut = cache.extractDirectory(for: caskName)
+            removePathIfExists(extractOut)
+            ensureDirectory(extractOut)
+            // `ditto` matches what Archive Utility does and keeps bundles intact.
+            guard runProcess(SystemTool.ditto, arguments: ["-x", "-k", downloadOut, extractOut]) == 0 else {
+                throw SpigotError.extractionFailed(fileName)
+            }
+        case .tarGzip:
+            extractOut = cache.extractDirectory(for: caskName)
+            removePathIfExists(extractOut)
+            ensureDirectory(extractOut)
+            guard runProcess(SystemTool.tar, arguments: ["-C", extractOut, "-xzf", downloadOut]) == 0 else {
+                throw SpigotError.extractionFailed(fileName)
+            }
+        case .dmg:
+            extractOut = cache.mountDirectory(for: caskName)
+            ensureDirectory(extractOut)
+            // Mount at a path we choose (volume names often differ from the file
+            // name). The piped "y" answers handle any license agreement prompt,
+            // like Bash's `yes | hdiutil attach ...`.
+            let answers = Data(String(repeating: "y\n", count: 1000).utf8)
+            let status = runProcess(
+                SystemTool.hdiutil,
+                arguments: ["attach", "-nobrowse", "-readonly", "-mountpoint", extractOut, downloadOut],
+                stdin: .data(answers),
+                stdoutToNull: true,
+                stderrToNull: true
+            )
+            guard status == 0 else {
+                throw SpigotError.mountFailed(fileName)
+            }
+            mounted = true
+        case .pkg:
+            // The download itself is the installer.
+            extractOut = (downloadOut as NSString).deletingLastPathComponent
+        }
     }
 
     let artifactPaths = ArtifactPaths(

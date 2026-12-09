@@ -36,6 +36,24 @@ func runInstall(
     stdoutLine("Installing \(cask.name.first ?? cask.token)")
 
     let urlString = cask.url ?? ""
+
+    // Git downloads (e.g. the Google Fonts casks) are cloned, not fetched
+    // as a file: there is no checksum to verify — every Git cask in the
+    // tap publishes `no_check` — and, once cloned, the extraction step
+    // installs the artifacts straight from the clone.
+    if let gitDownload = cask.gitDownload {
+        stdoutLine("Downloading \(urlString)")
+        stdoutLine("Extracting")
+        try extractAndInstallArtifacts(
+            caskName: name,
+            urlString: urlString,
+            artifacts: cask.artifacts,
+            cache: cache,
+            gitDownload: gitDownload
+        )
+        return
+    }
+
     _ = try await downloadCask(
         caskName: name,
         urlString: urlString,

@@ -110,6 +110,9 @@ struct Cask: Decodable {
     var desc: String?
     var url: String?
     var sha256: String?
+    /// Download options from the API's `url_specs` object (`branch`,
+    /// `only_path`, `revision`, ... for Git downloads).
+    var urlSpecs: [String: JSONValue]
     var artifacts: [JSONValue]
 
     init(
@@ -118,6 +121,7 @@ struct Cask: Decodable {
         desc: String? = nil,
         url: String? = nil,
         sha256: String? = nil,
+        urlSpecs: [String: JSONValue] = [:],
         artifacts: [JSONValue] = []
     ) {
         self.token = token
@@ -125,11 +129,13 @@ struct Cask: Decodable {
         self.desc = desc
         self.url = url
         self.sha256 = sha256
+        self.urlSpecs = urlSpecs
         self.artifacts = artifacts
     }
 
     private enum CodingKeys: String, CodingKey {
         case token, name, desc, url, sha256, artifacts
+        case urlSpecs = "url_specs"
     }
 
     init(from decoder: Decoder) throws {
@@ -139,8 +145,78 @@ struct Cask: Decodable {
         desc = try container.decodeIfPresent(String.self, forKey: .desc)
         url = try container.decodeIfPresent(String.self, forKey: .url)
         sha256 = try container.decodeIfPresent(String.self, forKey: .sha256)
+        urlSpecs = try container.decodeIfPresent([String: JSONValue].self, forKey: .urlSpecs) ?? [:]
         artifacts = try container.decodeIfPresent([JSONValue].self, forKey: .artifacts) ?? []
     }
+
+    /// Non-nil when this cask is downloaded from a Git repository rather
+    /// than as a file.
+    var gitDownload: GitDownloadInfo? {
+        gitDownloadInfo(url: url, urlSpecs: urlSpecs)
+    }
+}
+
+/// A Git-based download: the repository URL plus the `url_specs` options
+/// that apply to it. All Git casks in the current homebrew/cask tap are
+/// Google Fonts (`https://github.com/google/fonts.git` with a `branch`
+/// and an `only_path` naming the font's directory in the repo, e.g.
+/// `ofl/literata` for `font-literata`) and publish `sha256: "no_check"`.
+struct GitDownloadInfo: Equatable {
+    var url: String
+    var branch: String?
+    var revision: String?
+    /// Subdirectory of the repo that acts as the staged download root:
+    /// artifact sources are relative to it.
+    var onlyPath: String?
+}
+
+/// Detects a Git download: either the URL path ends in `.git`, or the
+/// download options say `using: "git"`.
+func gitDownloadInfo(url: String?, urlSpecs: [String: JSONValue]) -> GitDownloadInfo? {
+    guard let url, !url.isEmpty else { return nil }
+
+    var pathOnly = url.components(separatedBy: "?").first ?? url
+    pathOnly = pathOnly.components(separatedBy: "#").first ?? pathOnly
+
+    guard urlSpecs["using"]?.asString == "git" || pathOnly.hasSuffix(".git") else {
+        return nil
+    }
+
+    let onlyPath = urlSpecs["only_path"]?.asString
+    return GitDownloadInfo(
+        url: url,
+        branch: urlSpecs["branch"]?.asString ?? urlSpecs["tag"]?.asString,
+        revision: urlSpecs["revision"]?.asString,
+        onlyPath: (onlyPath?.isEmpty ?? true) ? nil : onlyPath
+    )
+}
+
+/// The directories to materialize from a Git clone when only part of the
+/// repo is needed. With an `only_path`, that's exactly that directory.
+/// Otherwise it's the union of the directories containing the artifacts'
+/// plain relative sources; a source at the repo root (or no plain
+/// sources at all) means no sparse checkout — clone everything.
+func gitSparseCheckoutDirectories(in artifacts: [JSONValue], onlyPath: String?) -> [String] {
+    if let onlyPath, !onlyPath.isEmpty {
+        return [onlyPath]
+    }
+
+    var directories = Set<String>()
+    for artifact in artifacts {
+        let kind = artifactKind(artifact)
+        guard let first = artifact.asObject?[kind]?.asArray?.first?.asString else { continue }
+        guard !first.hasPrefix("$"), !first.hasPrefix("/"), !first.hasPrefix("~") else { continue }
+
+        var directory = (first as NSString).deletingLastPathComponent
+        if directory.isEmpty {
+            return []
+        }
+        if directory.hasPrefix("./") {
+            directory = String(directory.dropFirst(2))
+        }
+        directories.insert(directory)
+    }
+    return directories.sorted()
 }
 
 /// Cask tokens are lowercase alphanumerics plus a few separators; anything

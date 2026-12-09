@@ -433,12 +433,107 @@ private var testArtifactPaths: ArtifactPaths {
     #expect(String(data: result.stdout, encoding: .utf8) == "hello\n")
 }
 
+@Test func gitDownloadDetection() throws {
+    // The font-literata shape: Google Fonts repo, branch + only_path.
+    let cask = try decodeCask("""
+        {
+            "token": "font-literata",
+            "name": ["Literata"],
+            "url": "https://github.com/google/fonts.git",
+            "url_specs": {"branch": "main", "only_path": "ofl/literata"},
+            "sha256": "no_check",
+            "artifacts": []
+        }
+        """)
+    #expect(cask.gitDownload == GitDownloadInfo(
+        url: "https://github.com/google/fonts.git",
+        branch: "main",
+        revision: nil,
+        onlyPath: "ofl/literata"
+    ))
+
+    // A plain archive download is not a Git download.
+    let plain = try decodeCask(#"{"token": "stats", "url": "https://example.com/Stats.dmg", "artifacts": []}"#)
+    #expect(plain.gitDownload == nil)
+
+    // `.git` suffix alone (query stripped) suffices, and so does
+    // `using: "git"` without the suffix.
+    #expect(gitDownloadInfo(url: "https://example.com/repo.git?foo=bar", urlSpecs: [:])?.url == "https://example.com/repo.git?foo=bar")
+    #expect(gitDownloadInfo(url: "https://example.com/repo", urlSpecs: ["using": .string("git")]) != nil)
+    #expect(gitDownloadInfo(url: "https://example.com/repo.zip", urlSpecs: ["using": .string("post")]) == nil)
+    #expect(gitDownloadInfo(url: nil, urlSpecs: [:]) == nil)
+}
+
+@Test func gitSparseCheckoutDirectoriesDerivation() throws {
+    let fontArtifacts: [JSONValue] = [
+        try decodeJSONValue(#"{"font": ["ofl/foo/Foo-Regular.ttf"]}"#),
+        try decodeJSONValue(#"{"font": ["ofl/foo/Foo-Bold.ttf"]}"#),
+        try decodeJSONValue(#"{"font": ["ofl/bar/Baz.ttf"]}"#),
+    ]
+    #expect(gitSparseCheckoutDirectories(in: fontArtifacts, onlyPath: nil) == ["ofl/bar", "ofl/foo"])
+    #expect(gitSparseCheckoutDirectories(in: fontArtifacts, onlyPath: "ofl/literata") == ["ofl/literata"])
+
+    // A source at the repo root needs the whole checkout.
+    let rootArtifacts: [JSONValue] = [
+        try decodeJSONValue(#"{"font": ["Foo.ttf"]}"#),
+    ]
+    #expect(gitSparseCheckoutDirectories(in: rootArtifacts, onlyPath: nil) == [])
+
+    // Sources inside installed apps don't constrain the sparse checkout.
+    let appArtifacts: [JSONValue] = [
+        try decodeJSONValue(#"{"binary": ["$APPDIR/Foo.app/Contents/MacOS/foo"]}"#),
+    ]
+    #expect(gitSparseCheckoutDirectories(in: appArtifacts, onlyPath: nil) == [])
+}
+
+@Test func cloneFromGitSparseLocalRepo() throws {
+    guard FileManager.default.isExecutableFile(atPath: SystemTool.git) else { return }
+
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("spigot-tests-\(UUID().uuidString)")
+    let source = root.appendingPathComponent("repo")
+    let destination = root.appendingPathComponent("clone")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    func git(_ arguments: [String]) -> Int32 {
+        runProcess(SystemTool.git, arguments: arguments)
+    }
+
+    #expect(git(["init", source.path]) == 0)
+    #expect(git(["-C", source.path, "config", "user.email", "test@example.com"]) == 0)
+    #expect(git(["-C", source.path, "config", "user.name", "Test"]) == 0)
+
+    for (relativePath, contents) in [
+        ("ofl/keep/Keep.ttf", "keep"),
+        ("ofl/skip/Skip.ttf", "skip"),
+        ("ROOT.txt", "root"),
+    ] {
+        let file = source.appendingPathComponent(relativePath)
+        try FileManager.default.createDirectory(
+            atPath: (file.path as NSString).deletingLastPathComponent,
+            withIntermediateDirectories: true
+        )
+        try Data(contents.utf8).write(to: file)
+    }
+    #expect(git(["-C", source.path, "add", "."]) == 0)
+    #expect(git(["-C", source.path, "commit", "-m", "initial"]) == 0)
+
+    let info = GitDownloadInfo(url: source.path, branch: nil, revision: nil, onlyPath: "ofl/keep")
+    #expect(cloneFromGit(info, to: destination.path, sparseDirectories: ["ofl/keep"]) == 0)
+
+    let kept = destination.appendingPathComponent("ofl/keep/Keep.ttf")
+    #expect(try String(contentsOf: kept, encoding: .utf8) == "keep")
+    #expect(!FileManager.default.fileExists(atPath: destination.appendingPathComponent("ofl/skip/Skip.ttf").path))
+}
+
 @Test func cachePaths() {
     let home = FileManager.default.temporaryDirectory
         .appendingPathComponent("spigot-tests-\(UUID().uuidString)").path
     defer { try? FileManager.default.removeItem(atPath: home) }
 
     let cache = CachePaths(home: home)
+    #expect(cache.spigotPrefix == "\(home)/.local/share/spigot")
     #expect(cache.downloadDirectory(for: "firefox") == "\(home)/.cache/spigot/dl/firefox")
     #expect(cache.extractDirectory(for: "firefox") == "\(home)/.cache/spigot/extract/firefox")
     #expect(cache.mountDirectory(for: "firefox") == "\(home)/.cache/spigot/mnt/firefox")
