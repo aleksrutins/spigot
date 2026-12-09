@@ -214,23 +214,103 @@ private func tokenMatchesNoThrow(query: String, token: String) -> Bool {
             ]
         }
         """)
-    let bold = "\u{1B}[1m", reset = "\u{1B}[0m"
+    let bold = "\u{1B}[1m", italic = "\u{1B}[3m", green = "\u{1B}[32m", reset = "\u{1B}[0m"
     let expected = """
-    firefox
-    ----
-    \(bold)Names:\(reset) Mozilla Firefox, Firefox
-    \(bold)Description:\(reset) Web browser
-    \(bold)Apps:\(reset)
-    \(bold)-\(reset) Firefox.app
+    \(bold)firefox\(reset) - Mozilla Firefox, Firefox
+
+    \(italic)Web browser\(reset)
+
+    • \(green)Firefox.app\(reset)
     """ + "\n"
     #expect(formatInfo(displayName: "firefox", cask: cask) == expected)
+}
+
+@Test func infoTextWithBinaryArtifact() throws {
+    let cask = try decodeCask("""
+        {
+            "token": "sourcetree",
+            "name": ["Atlassian SourceTree"],
+            "desc": "Graphical client for Git version control",
+            "url": "https://example.com/st.dmg",
+            "sha256": "abc123",
+            "artifacts": [
+                {"uninstall": [{"quit": "com.example.st"}]},
+                {"app": ["Sourcetree.app"], "target": "/Applications/Sourcetree.app"},
+                {"binary": ["$APPDIR/Sourcetree.app/Contents/Resources/stree"], "target": "$HOMEBREW_PREFIX/bin/stree"},
+                {"zap": []}
+            ]
+        }
+        """)
+    let bold = "\u{1B}[1m", italic = "\u{1B}[3m", green = "\u{1B}[32m", blue = "\u{1B}[34m", reset = "\u{1B}[0m"
+    let expected = """
+    \(bold)sourcetree\(reset) - Atlassian SourceTree
+
+    \(italic)Graphical client for Git version control\(reset)
+
+    • \(green)Sourcetree.app\(reset)
+    • \(blue)stree*\(reset)
+    """ + "\n"
+    #expect(formatInfo(displayName: "sourcetree", cask: cask) == expected)
 }
 
 @Test func infoTextWithMissingDescription() throws {
     let cask = try decodeCask(#"{"token": "minimal", "name": [], "artifacts": []}"#)
     let bold = "\u{1B}[1m", reset = "\u{1B}[0m"
-    let expected = "minimal\n----\n\(bold)Names:\(reset) \n\(bold)Description:\(reset) \n\(bold)Apps:\(reset)\n"
-    #expect(formatInfo(displayName: "minimal", cask: cask) == expected)
+    #expect(formatInfo(displayName: "minimal", cask: cask) == "\(bold)minimal\(reset)\n")
+}
+
+@Test func artifactFileEntriesListing() throws {
+    let artifacts: [JSONValue] = [
+        try decodeJSONValue(#"{"uninstall": [{}]}"#),
+        try decodeJSONValue(#"{"app": ["Herdr.app"], "target": "/Applications/Herdr.app"}"#),
+        try decodeJSONValue(#"{"binary": ["$APPDIR/Herdr.app/Contents/MacOS/Herdr", {"target": "herdr-app"}], "target": "$HOMEBREW_PREFIX/bin/herdr-app"}"#),
+        try decodeJSONValue(#"{"font": ["fonts/Foo.ttf"], "target": "/$HOME/Library/Fonts/Foo.ttf"}"#),
+        try decodeJSONValue(#"{"pkg": ["extras/Bar.pkg"]}"#),
+        try decodeJSONValue(#"{"font": ["fonts/Foo.ttf"], "target": "/$HOME/Library/Fonts/Foo.ttf"}"#),
+        try decodeJSONValue(#"{"zap": []}"#),
+    ]
+    #expect(artifactFileEntries(in: artifacts) == [
+        ArtifactFileEntry(name: "Herdr.app", kind: "app"),
+        ArtifactFileEntry(name: "herdr-app", kind: "binary", isExecutable: true),
+        ArtifactFileEntry(name: "Foo.ttf", kind: "font"),
+        ArtifactFileEntry(name: "Bar.pkg", kind: "pkg"),
+    ])
+    #expect(artifactFileNames(in: artifacts) == ["Herdr.app", "herdr-app", "Foo.ttf", "Bar.pkg"])
+}
+
+@Test func searchTableRendering() throws {
+    func fixture(_ json: String) throws -> Cask { try decodeCask(json) }
+    let sourcetree = try fixture(#"{"token": "sourcetree", "name": ["Atlassian SourceTree"], "desc": "Graphical client for Git version control", "artifacts": []}"#)
+    let firefox = try fixture(#"{"token": "firefox", "name": ["Mozilla Firefox"], "desc": "Web browser", "artifacts": []}"#)
+
+    let table = formatSearchTable(
+        results: [(token: "sourcetree", cask: sourcetree), (token: "firefox", cask: firefox)],
+        terminalWidth: 80
+    )
+    let lines = table.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    #expect(lines.count == 5) // header, separator, 2 rows, trailing empty
+    #expect(lines[0].contains("token"))
+    #expect(lines[0].contains("name"))
+    #expect(lines[0].contains("description"))
+    #expect(!lines[0].contains("\u{1B}")) // header is not bold
+    #expect(lines[1].allSatisfy { $0 == "-" || $0 == " " })
+    #expect(lines[2].contains("Atlassian SourceTree"))
+    #expect(lines[2].contains("Graphical client for Git version control"))
+    #expect(lines[2].contains("\u{1B}[1msourcetree\u{1B}[0m")) // token bold
+    #expect(lines[3].contains("Mozilla Firefox"))
+
+    // Overlong descriptions are truncated to fit the terminal width.
+    let narrow = formatSearchTable(
+        results: [(token: "sourcetree", cask: sourcetree)],
+        terminalWidth: 60
+    )
+    let plain = narrow.replacingOccurrences(
+        of: "\u{1B}\\[[0-9;]*m",
+        with: "",
+        options: .regularExpression
+    )
+    #expect(plain.split(separator: "\n").allSatisfy { $0.count <= 60 })
+    #expect(plain.contains("…"))
 }
 
 @Test func jsonValueRendering() throws {
@@ -239,13 +319,96 @@ private func tokenMatchesNoThrow(query: String, token: String) -> Bool {
     #expect(try decodeJSONValue("3").jsonString() == "3")
 }
 
-@Test func downloadProgressTextRendering() {
-    #expect(downloadProgressText(totalBytesWritten: 0, totalBytesExpectedToWrite: 200) == "\r[----------------------------------------] 0%")
-    #expect(downloadProgressText(totalBytesWritten: 100, totalBytesExpectedToWrite: 200) == "\r[####################--------------------] 50%")
-    #expect(downloadProgressText(totalBytesWritten: 300, totalBytesExpectedToWrite: 200) == "\r[########################################] 100%")
-    #expect(downloadProgressText(totalBytesWritten: 512, totalBytesExpectedToWrite: -1) == "\r512 B")
-    #expect(downloadProgressText(totalBytesWritten: 2048, totalBytesExpectedToWrite: -1) == "\r2 KB")
-    #expect(downloadProgressText(totalBytesWritten: 1_572_864, totalBytesExpectedToWrite: -1) == "\r1.5 MB")
+@Test func downloadProgressBarRendering() {
+    #expect(downloadProgressBar(totalBytesWritten: 0, totalBytesExpectedToWrite: 200) == "[--------------------] 0%")
+    #expect(downloadProgressBar(totalBytesWritten: 100, totalBytesExpectedToWrite: 200) == "[##########----------] 50%")
+    #expect(downloadProgressBar(totalBytesWritten: 300, totalBytesExpectedToWrite: 200) == "[####################] 100%")
+    #expect(downloadProgressBar(totalBytesWritten: 512, totalBytesExpectedToWrite: -1) == "512 B")
+    #expect(downloadProgressBar(totalBytesWritten: 2048, totalBytesExpectedToWrite: -1) == "2 KB")
+    #expect(downloadProgressBar(totalBytesWritten: 1_572_864, totalBytesExpectedToWrite: -1) == "1.5 MB")
+}
+
+@Test func spinnerLineRendering() {
+    #expect(
+        spinnerLine(frame: "⠋", message: "Extracting", progressText: nil, terminalWidth: 80)
+            == "⠋ Extracting"
+    )
+    #expect(
+        spinnerLine(frame: "⠙", message: "Downloading https://example.com/file.zip", progressText: "[##########----------] 50%", terminalWidth: 80)
+            == "⠙ Downloading https://example.com/file.zip [##########----------] 50%"
+    )
+    // Long messages are truncated with an ellipsis so the progress bar
+    // always fits on the single line.
+    let truncated = spinnerLine(
+        frame: "⠋",
+        message: "Downloading https://example.com/a/very/long/path/Firefox-162.0.dmg",
+        progressText: "[####################] 100%",
+        terminalWidth: 40
+    )
+    #expect(truncated.count <= 40)
+    #expect(truncated.hasSuffix("[####################] 100%"))
+    #expect(truncated.contains("…"))
+}
+
+@Test func searchTableWidthsLayout() {
+    #expect(searchTableWidths(maxTokenWidth: 10, terminalWidth: 80) == SearchTableWidths(token: 10, name: 24, description: 42))
+    #expect(searchTableWidths(maxTokenWidth: 15, terminalWidth: 60) == SearchTableWidths(token: 15, name: 24, description: 17))
+    #expect(searchTableWidths(maxTokenWidth: 10, terminalWidth: 40) == SearchTableWidths(token: 10, name: 15, description: 11))
+    #expect(searchTableWidths(maxTokenWidth: 30, terminalWidth: 80) == SearchTableWidths(token: 30, name: 24, description: 22))
+    #expect(searchTableWidths(maxTokenWidth: 0, terminalWidth: 80).token == 5)
+}
+
+@Test func searchTableHeaderAndRowFormatting() {
+    let widths = SearchTableWidths(token: 7, name: 7, description: 11)
+    #expect(
+        formatSearchHeader(widths)
+            == "token    name     description\n-------  -------  -----------\n"
+    )
+
+    let bold = "\u{1B}[1m", reset = "\u{1B}[0m"
+    #expect(
+        formatSearchRow(token: "aldente", name: ["AlDente"], description: "Menu bar tool to limit charging", widths: widths)
+            == "\(bold)aldente\(reset)  AlDente  Menu bar t…\n"
+    )
+    #expect(
+        formatSearchRow(token: "aldente", name: [], description: nil, widths: widths)
+            == "\(bold)aldente\(reset)           \n"
+    )
+}
+
+@Test func caskSearchEntryDecoding() throws {
+    let entries = try JSONDecoder().decode([CaskSearchEntry].self, from: Data("""
+        [
+            {"token": "sourcetree", "name": ["Atlassian SourceTree"], "desc": "Graphical client", "artifacts": [{"app": ["Sourcetree.app"]}], "homepage": "https://example.com"},
+            {"token": "minimal"}
+        ]
+        """.utf8))
+    #expect(entries.count == 2)
+    #expect(entries[0].token == "sourcetree")
+    #expect(entries[0].name == ["Atlassian SourceTree"])
+    #expect(entries[0].desc == "Graphical client")
+    #expect(entries[1].name.isEmpty)
+    #expect(entries[1].desc == nil)
+}
+
+@Test func artifactOutcomeFormatting() {
+    let green = "\u{1B}[32m", blue = "\u{1B}[34m", red = "\u{1B}[31m", bold = "\u{1B}[1m", reset = "\u{1B}[0m"
+    #expect(
+        formatArtifactOutcome(ArtifactOutcome(kind: "app", name: "Herdr.app", succeeded: true))
+            == "\(green)✓\(reset) [app] \(bold)\(green)Herdr.app\(reset)"
+    )
+    #expect(
+        formatArtifactOutcome(ArtifactOutcome(kind: "binary", name: "herdr-app", succeeded: true))
+            == "\(green)✓\(reset) [binary] \(bold)\(blue)herdr-app*\(reset)"
+    )
+    #expect(
+        formatArtifactOutcome(ArtifactOutcome(kind: "font", name: "Foo.ttf", succeeded: false))
+            == "\(red)✗\(reset) [font] \(bold)Foo.ttf\(reset)"
+    )
+    #expect(
+        formatArtifactOutcome(ArtifactOutcome(kind: "installer", name: "Adobe AIR Installer", succeeded: true, isExecutable: true))
+            == "\(green)✓\(reset) [installer] \(bold)\(blue)Adobe AIR Installer*\(reset)"
+    )
 }
 
 @Test func artifactKindIgnoresTargetCompanionKey() throws {

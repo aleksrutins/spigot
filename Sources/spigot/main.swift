@@ -44,7 +44,32 @@ enum CLI {
                     stdoutWrite(formatHelp(programName: programName))
                     return 1
                 }
-                try await runInstall(name: argument, api: api, cache: cache)
+                // During installation a spinner (on stderr, terminal only)
+                // shows progress; afterwards it is replaced by the summary
+                // list of installed artifacts on stdout.
+                let spinner = Spinner(message: "Installing \(argument)")
+                spinner.start()
+                do {
+                    let outcomes = try await runInstall(
+                        name: argument,
+                        api: api,
+                        cache: cache,
+                        spinner: spinner
+                    )
+                    spinner.stop()
+                    for outcome in outcomes {
+                        stdoutLine(formatArtifactOutcome(outcome))
+                    }
+                    return outcomes.allSatisfy(\.succeeded) ? 0 : 1
+                } catch let error as SpigotError {
+                    spinner.stop()
+                    renderError(error)
+                    return 1
+                } catch {
+                    spinner.stop()
+                    stderrLine("\(error)")
+                    return 1
+                }
             case "search", "s":
                 guard requireArgument() else {
                     stdoutWrite(formatHelp(programName: programName))

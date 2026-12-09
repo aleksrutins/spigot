@@ -14,8 +14,6 @@ enum SpigotError: Error {
     case extractionFailed(String)
     case mountFailed(String)
     case unsupportedDownload(String)
-    /// One or more artifacts failed; each was already reported inline.
-    case artifactInstallFailed
     /// Generic stderr message (list fetching, malformed responses, ...).
     case failure(String)
 }
@@ -30,18 +28,16 @@ func renderError(_ error: SpigotError) {
     case .downloadFailed:
         stdoutLine("\(Format.bold)Download failed.\(Format.reset)")
     case .noChecksum:
-        stdoutLine("\(Format.bold)not ok\(Format.reset)")
+        stdoutLine("Checking signature... \(Format.bold)not ok\(Format.reset)")
         stdoutLine("This cask doesn't publish a checksum, so spigot won't install it. Try using Homebrew for this one.")
     case .checksumMismatch:
-        stdoutLine("\(Format.bold)not ok\(Format.reset)")
+        stdoutLine("Checking signature... \(Format.bold)not ok\(Format.reset)")
     case .extractionFailed(let fileName):
         stdoutLine(Format.boldText("Failed to extract \(fileName)."))
     case .mountFailed(let fileName):
         stdoutLine(Format.boldText("Failed to mount \(fileName)."))
     case .unsupportedDownload(let fileName):
         stdoutLine(Format.boldText("Sorry! I don't understand downloads named '\(fileName)'. Try using Homebrew for this one."))
-    case .artifactInstallFailed:
-        break
     case .failure(let message):
         stderrLine(message)
     }
@@ -89,10 +85,11 @@ struct BrewAPI {
         }
     }
 
-    /// Fetches the tokens of every cask in the `homebrew/cask` tap, for
-    /// `search`. Only the tokens are decoded; matches are then fetched
-    /// individually by `fetchCask`, as the Bash version did.
-    func fetchCaskTokens() async throws -> [String] {
+    /// Fetches lightweight search entries for every cask in the
+    /// `homebrew/cask` tap, for `search`. The list response already
+    /// contains each cask's name and description, so a single request
+    /// serves every match — no per-match follow-up fetches needed.
+    func fetchCaskSearchEntries() async throws -> [CaskSearchEntry] {
         guard let url = URL(string: "https://formulae.brew.sh/api/cask.json") else {
             throw SpigotError.failure("Failed to fetch the cask list.")
         }
@@ -104,15 +101,30 @@ struct BrewAPI {
             throw SpigotError.failure("Failed to fetch the cask list.")
         }
 
-        struct TokenEntry: Decodable {
-            let token: String
-        }
-
         do {
-            return try JSONDecoder().decode([TokenEntry].self, from: data).map(\.token)
+            return try JSONDecoder().decode([CaskSearchEntry].self, from: data)
         } catch {
             throw SpigotError.failure("Failed to parse the cask list.")
         }
+    }
+}
+
+/// The fields `search` needs from each entry of the cask list response.
+/// Everything else in the (large) list objects is ignored.
+struct CaskSearchEntry: Decodable {
+    var token: String
+    var name: [String]
+    var desc: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case token, name, desc
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        token = try container.decodeIfPresent(String.self, forKey: .token) ?? ""
+        name = try container.decodeIfPresent([String].self, forKey: .name) ?? []
+        desc = try container.decodeIfPresent(String.self, forKey: .desc)
     }
 }
 

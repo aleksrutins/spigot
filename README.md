@@ -25,6 +25,42 @@ spigot info firefox
 spigot install stats
 ```
 
+While installing (in a terminal), a single spinner line on stderr shows
+the current step — e.g. `⠙ Downloading https://… [####------] 42%`,
+`Checking signature...`, `Extracting`, `Installing app Foo.app` — pausing
+while subprocesses like `sudo` or `git clone` need the terminal. When the
+install finishes, the spinner is replaced by a summary list on stdout, one
+line per artifact:
+
+```
+✓ [app] Herdr.app
+✓ [binary] herdr-app*
+```
+
+App artifact names are shown in green and executables in blue with a
+trailing `*` (as in `ls -F` output); failures get a red ✗ instead of the
+green ✓. When stdout/stderr are not terminals, no spinner or progress bar
+is drawn and only the summary list (and any error) is printed.
+
+`spigot info <package>` prints the bold token and name, the italic
+description, and a bulleted list of the artifact file names it would
+install (same coloring):
+
+```
+sourcetree - Atlassian SourceTree
+
+Graphical client for Git version control
+
+• Sourcetree.app
+• stree*
+```
+
+`spigot search <query>` prints the matches as a table with `token`,
+`name` and `description` columns, sized to the terminal width. Rows are
+streamed (header first, then one row per match as it's processed) from a
+single cask-list request, whose entries already carry the name and
+description — no per-match fetches.
+
 Downloads are cached under `~/.cache/spigot/` (`dl/`, `extract/`, `mnt/`),
 exactly as in the original Bash version, and are SHA-256 verified against
 the checksum published by Homebrew before anything is installed. Casks that
@@ -81,9 +117,10 @@ swift test
 ## Implementation notes
 
 This is a Swift port of the Bash script formerly at `~/.local/bin/spigot`
-(a copy is kept at `~/.local/bin/spigot.bash`). The user-facing behaviour —
-commands, output, exit codes, cache layout — is preserved, but the external
-tool dependencies are gone: where Bash shelled out to `curl`, `jq`,
+(a copy is kept at `~/.local/bin/spigot.bash`). The commands, exit codes
+and cache layout are preserved (install output has been redesigned as a
+spinner plus summary list, see above), but the external tool dependencies
+are gone: where Bash shelled out to `curl`, `jq`,
 coreutils' `basename` and perl's `shasum`, the Swift version uses
 `URLSession`, `JSONDecoder` and CryptoKit. The only remaining subprocesses
 are macOS's own `ditto` (app copies and zip extraction, which preserve
@@ -104,5 +141,7 @@ Intentional deviations from the Bash version, all in cases it mishandled:
   (ZIP/gzip/`xar!`/`koly`) instead of being rejected.
 - An invalid `search` query or a failed cask-list fetch exits non-zero; in
   Bash these were masked by the exit status of the `curl | jq | while` pipeline.
-- Download progress is reported on stderr in a `[####------] 42%` format
-  rather than curl's bar.
+- Install output is a spinner with an integrated `[####------] 42%`
+  download bar (stderr, terminals only), replaced at the end by a
+  `✓ [kind] name` summary list, rather than the Bash version's per-step
+  `ok`/`not ok` lines.

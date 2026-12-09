@@ -200,16 +200,16 @@ func sha256Hex(ofFileAt url: URL) throws -> String {
     return hasher.finalize().map { String(format: "%02x", $0) }.joined()
 }
 
-/// Renders one download-progress update for stderr, in the spirit of
-/// `curl -#`: `[\####------] 42%` when the size is known, or a byte count
-/// when it isn't (chunked responses, redirects).
-func downloadProgressText(totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) -> String {
+/// Renders one download-progress update: `[####------] 42%` when the size
+/// is known, or a byte count when it isn't (chunked responses, redirects).
+/// Shown at the end of the spinner line while a download is in flight.
+func downloadProgressBar(totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) -> String {
     if totalBytesExpectedToWrite > 0 {
         let percent = min(100, max(0, Int(Double(totalBytesWritten) / Double(totalBytesExpectedToWrite) * 100)))
-        let width = 40
+        let width = 20
         let filled = percent * width / 100
         let bar = String(repeating: "#", count: filled) + String(repeating: "-", count: width - filled)
-        return "\r[\(bar)] \(percent)%"
+        return "[\(bar)] \(percent)%"
     }
     let formatted: String
     if totalBytesWritten < 1024 {
@@ -219,14 +219,19 @@ func downloadProgressText(totalBytesWritten: Int64, totalBytesExpectedToWrite: I
     } else {
         formatted = String(format: "%.1f MB", Double(totalBytesWritten) / 1_048_576)
     }
-    return "\r\(formatted)"
+    return formatted
 }
 
-/// Downloads `url` to `destination`, reporting progress on standard error.
-/// Follows redirects (the default for download tasks) and throws on any
-/// transport error; HTTP status is left for the caller to check.
-func downloadWithProgress(from url: URL, to destination: URL) async throws -> URLResponse {
+/// Downloads `url` to `destination`, reporting each progress change through
+/// `onProgress`. Follows redirects (the default for download tasks) and
+/// throws on any transport error; HTTP status is left for the caller to check.
+func downloadWithProgress(
+    from url: URL,
+    to destination: URL,
+    onProgress: ((String) -> Void)? = nil
+) async throws -> URLResponse {
     let delegate = DownloadProgressDelegate(destination: destination)
+    delegate.onProgress = onProgress
     let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
     delegate.session = session
 
@@ -248,6 +253,10 @@ final class DownloadProgressDelegate: NSObject, URLSessionDownloadDelegate, @unc
     private var lastProgressText: String?
     private var progressFinished = false
 
+    /// Called (on the URLSession delegate queue) whenever the rendered
+    /// progress text changes.
+    var onProgress: ((String) -> Void)?
+
     weak var session: URLSession?
 
     init(destination: URL) {
@@ -267,18 +276,18 @@ final class DownloadProgressDelegate: NSObject, URLSessionDownloadDelegate, @unc
         totalBytesWritten: Int64,
         totalBytesExpectedToWrite: Int64
     ) {
-        let text = downloadProgressText(
+        let text = downloadProgressBar(
             totalBytesWritten: totalBytesWritten,
             totalBytesExpectedToWrite: totalBytesExpectedToWrite
         )
         lock.lock()
-        let shouldPrint = text != lastProgressText && !progressFinished
-        if shouldPrint {
+        let shouldReport = text != lastProgressText && !progressFinished
+        if shouldReport {
             lastProgressText = text
         }
         lock.unlock()
-        if shouldPrint {
-            stderrWrite(text)
+        if shouldReport {
+            onProgress?(text)
         }
     }
 
@@ -308,13 +317,9 @@ final class DownloadProgressDelegate: NSObject, URLSessionDownloadDelegate, @unc
         let continuation = self.continuation
         self.continuation = nil
         let moveError = self.moveError
-        let hadProgress = lastProgressText != nil
         progressFinished = true
         lock.unlock()
 
-        if hadProgress {
-            stderrWrite("\n")
-        }
         session.finishTasksAndInvalidate()
 
         guard let continuation else { return }
@@ -330,17 +335,20 @@ final class DownloadProgressDelegate: NSObject, URLSessionDownloadDelegate, @unc
     }
 }
 
-/// Downloads a cask file into the cache and verifies its checksum.
+/// Downloads a cask file into the cache and verifies its checksum,
+/// reporting progress through `spinner` when one is supplied.
 /// Returns the path of the downloaded file.
 func downloadCask(
     caskName: String,
     urlString: String,
     sha256: String?,
-    cache: CachePaths
+    cache: CachePaths,
+    spinner: Spinner? = nil
 ) async throws -> String {
     let downloadOut = cache.downloadFilePath(for: caskName, urlString: urlString)
 
-    stdoutLine("Downloading \(urlString)")
+    spinner?.setMessage("Downloading \(urlString)")
+    spinner?.setProgressText(nil)
     guard let url = URL(string: urlString) else {
         throw SpigotError.downloadFailed
     }
@@ -348,7 +356,8 @@ func downloadCask(
     do {
         let response = try await downloadWithProgress(
             from: url,
-            to: URL(fileURLWithPath: downloadOut)
+            to: URL(fileURLWithPath: downloadOut),
+            onProgress: { spinner?.setProgressText($0) }
         )
         guard
             let httpResponse = response as? HTTPURLResponse,
@@ -364,7 +373,11 @@ func downloadCask(
         throw SpigotError.downloadFailed
     }
 
-    stdoutFragment("Checking signature... ")
+    spinner?.setMessage("Checking signature...")
+    // The download is complete; show the finished bar while the checksum
+    // is verified (and render it now so the 100% frame isn't missed).
+    spinner?.setProgressText("[####################] 100%")
+    spinner?.renderNow()
 
     // As in the Bash version, the download happens before the checksum is
     // even consulted, so a `no_check` cask is downloaded and then refused.
@@ -377,7 +390,6 @@ func downloadCask(
     guard !expected.isEmpty, actual == expected else {
         throw SpigotError.checksumMismatch
     }
-    stdoutLine("ok")
     return downloadOut
 }
 
@@ -517,14 +529,13 @@ func runInstallerScript(_ plan: InstallerScriptPlan) -> Int32 {
 }
 
 /// Runs each generated-completion command and writes its output to the
-/// completion destination for its shell.
-func installCompletions(_ commands: [CompletionCommand]) -> Int32 {
-    var status: Int32 = 0
-    for command in commands {
+/// completion destination for its shell. Returns one exit status per
+/// command, in the same order.
+func installCompletions(_ commands: [CompletionCommand]) -> [Int32] {
+    commands.map { command -> Int32 in
         let result = runProcessCapturingStdout(command.executablePath, arguments: command.arguments)
         guard result.status == 0, !result.stdout.isEmpty else {
-            status = 1
-            continue
+            return 1
         }
 
         let destination = command.destinationPath
@@ -533,16 +544,15 @@ func installCompletions(_ commands: [CompletionCommand]) -> Int32 {
             ensureDirectory(parent)
         }
         guard removeExistingNonDirectory(destination) else {
-            status = 1
-            continue
+            return 1
         }
         do {
             try result.stdout.write(to: URL(fileURLWithPath: destination))
+            return 0
         } catch {
-            status = 1
+            return 1
         }
     }
-    return status
 }
 
 /// Clones a Git download into `destination` (replacing anything there).
@@ -600,17 +610,48 @@ func cloneFromGit(
     return status
 }
 
+/// The result of installing one artifact, reported in the summary list
+/// printed once installation completes.
+struct ArtifactOutcome: Equatable {
+    var kind: String
+    var name: String
+    var succeeded: Bool
+    /// Whether the installed artifact is an executable (displayed blue
+    /// with a trailing `*`, as in `ls -F` output). Binary and
+    /// command-wrapper outcomes are always executables; this flag covers
+    /// script installers, whose manual counterparts are not.
+    var isExecutable: Bool = false
+}
+
+/// One summary line: a green ✓ (or red ✗ on failure), the bracketed
+/// artifact kind, and the artifact's name in bold — app artifacts in
+/// green, executables in blue with a trailing `*` — e.g.
+/// `✓ [app] Herdr.app`, `✓ [binary] herdr-app*`.
+func formatArtifactOutcome(_ outcome: ArtifactOutcome) -> String {
+    let symbol = outcome.succeeded
+        ? "\(Format.green)✓\(Format.reset)"
+        : "\(Format.red)✗\(Format.reset)"
+    let name = styledArtifactName(
+        outcome.name,
+        kind: outcome.kind,
+        isExecutable: outcome.isExecutable,
+        bold: true
+    )
+    return "\(symbol) [\(outcome.kind)] \(name)"
+}
+
 /// Extracts (or for .pkg, locates) a downloaded cask and installs each of its
-/// artifacts, printing one status line per artifact. Throws immediately on
-/// extraction/mount/unsupported-download failures; throws
-/// `artifactInstallFailed` at the end if any single artifact failed.
+/// artifacts, reporting progress through `spinner`. Returns one outcome per
+/// installed (or attempted) artifact for the caller to summarize; throws
+/// immediately on extraction/mount/unsupported-download failures.
 func extractAndInstallArtifacts(
     caskName: String,
     urlString: String,
     artifacts: [JSONValue],
     cache: CachePaths,
-    gitDownload: GitDownloadInfo? = nil
-) throws {
+    gitDownload: GitDownloadInfo? = nil,
+    spinner: Spinner? = nil
+) throws -> [ArtifactOutcome] {
     let fileName = downloadFileName(fromURL: urlString)
 
     var extractOut: String = ""
@@ -631,7 +672,12 @@ func extractAndInstallArtifacts(
             in: artifacts,
             onlyPath: gitDownload.onlyPath
         )
-        guard cloneFromGit(gitDownload, to: cloneDirectory, sparseDirectories: sparseDirectories) == 0 else {
+        // `git clone` draws its own progress on stderr; pause the spinner
+        // so the two don't garble each other.
+        spinner?.pause()
+        let cloneStatus = cloneFromGit(gitDownload, to: cloneDirectory, sparseDirectories: sparseDirectories)
+        spinner?.resume()
+        guard cloneStatus == 0 else {
             throw SpigotError.extractionFailed(fileName)
         }
         extractOut = gitDownload.onlyPath.map { joinPath(cloneDirectory, $0) } ?? cloneDirectory
@@ -688,7 +734,7 @@ func extractAndInstallArtifacts(
         spigotPrefix: cache.spigotPrefix
     )
 
-    var failed = false
+    var outcomes: [ArtifactOutcome] = []
 
     for artifact in artifacts {
         let kind = artifactKind(artifact)
@@ -696,12 +742,13 @@ func extractAndInstallArtifacts(
             continue
         }
 
-        let status: Int32
         switch kind {
         case "pkg":
             let packageFile = pkgFile(from: artifact) ?? ""
-            stdoutFragment("\(Format.bold)install\(Format.reset)\t\(packageFile) ")
-            status = runProcess(
+            spinner?.setMessage("Installing pkg \(packageFile)")
+            // `sudo` needs the terminal for its password prompt.
+            spinner?.pause()
+            let status = runProcess(
                 SystemTool.sudo,
                 arguments: [
                     SystemTool.installer, "-pkg", joinPath(extractOut, packageFile), "-target", "/",
@@ -709,28 +756,34 @@ func extractAndInstallArtifacts(
                 stdin: .nullDevice,
                 stdoutToNull: true
             )
+            spinner?.resume()
+            outcomes.append(ArtifactOutcome(
+                kind: kind,
+                name: pathBaseName(packageFile),
+                succeeded: status == 0
+            ))
         case "app":
             guard let plan = appInstallPlan(from: artifact) else {
-                stdoutFragment("\(Format.bold)app\(Format.reset)\tnull")
-                status = 1
+                outcomes.append(ArtifactOutcome(kind: kind, name: appNames(in: [artifact]).first ?? artifact.jsonString(), succeeded: false))
                 break
             }
-            stdoutFragment("\(Format.bold)app\(Format.reset)\t\(plan.source)")
-            status = installApp(
+            spinner?.setMessage("Installing app \(plan.destinationName)")
+            let status = installApp(
                 source: joinPath(extractOut, plan.source),
                 destination: joinPath("/Applications", plan.destinationName)
             )
+            outcomes.append(ArtifactOutcome(kind: kind, name: plan.destinationName, succeeded: status == 0))
         case "binary", "manpage", "bash_completion", "zsh_completion", "fish_completion",
              "font", "suite", "qlplugin", "prefpane", "screen_saver", "service",
              "dictionary", "keyboard_layout", "input_method", "colorpicker",
              "audio_unit_plugin", "vst_plugin", "vst3_plugin", "app_image", "artifact":
             guard let plan = genericArtifactPlan(from: artifact, paths: artifactPaths) else {
-                stdoutFragment("\(Format.bold)unknown\(Format.reset)\t\(artifact.jsonString()) ")
-                status = 1
+                outcomes.append(ArtifactOutcome(kind: kind, name: artifact.jsonString(), succeeded: false))
                 break
             }
-            stdoutFragment("\(Format.bold)\(kind)\(Format.reset)\t\(plan.sourceRaw)")
-            status = plan.action == .link
+            let artifactName = pathBaseName(plan.destinationPath)
+            spinner?.setMessage("Installing \(kind) \(artifactName)")
+            let status = plan.action == .link
                 ? installByLinking(source: plan.sourcePath, destination: plan.destinationPath)
                 : installByCopying(source: plan.sourcePath, destination: plan.destinationPath)
             if kind == "font", status == 0 {
@@ -739,46 +792,49 @@ func extractAndInstallArtifacts(
                 // explicitly, as Font Book does when it installs a font.
                 registerFont(at: plan.destinationPath)
             }
+            outcomes.append(ArtifactOutcome(kind: kind, name: artifactName, succeeded: status == 0, isExecutable: kind == "binary"))
         case "command_wrapper":
             guard let plan = commandWrapperPlan(from: artifact, paths: artifactPaths) else {
-                stdoutFragment("\(Format.bold)unknown\(Format.reset)\t\(artifact.jsonString()) ")
-                status = 1
+                outcomes.append(ArtifactOutcome(kind: kind, name: artifact.jsonString(), succeeded: false))
                 break
             }
-            stdoutFragment("\(Format.bold)command_wrapper\(Format.reset)\t\(plan.name)")
-            status = installCommandWrapper(plan)
+            spinner?.setMessage("Installing command_wrapper \(plan.name)")
+            let status = installCommandWrapper(plan)
+            outcomes.append(ArtifactOutcome(kind: kind, name: plan.name, succeeded: status == 0, isExecutable: true))
         case "installer":
             if let plan = installerScriptPlan(from: artifact, paths: artifactPaths) {
-                stdoutFragment("\(Format.bold)installer\(Format.reset)\t\(plan.executableRaw)")
-                status = runInstallerScript(plan)
+                let installerName = pathBaseName(plan.executablePath)
+                spinner?.setMessage("Installing installer \(installerName)")
+                // Installer scripts may prompt or print substantial output
+                // of their own; give them the terminal.
+                spinner?.pause()
+                let status = runInstallerScript(plan)
+                spinner?.resume()
+                outcomes.append(ArtifactOutcome(kind: kind, name: installerName, succeeded: status == 0, isExecutable: true))
             } else {
                 // Manual installers can't be driven automatically.
-                stdoutFragment("\(Format.bold)unknown\(Format.reset)\t\(artifact.jsonString()) ")
-                status = 1
+                let manualName = artifact.asObject?["installer"]?.asArray?.first?.asObject?["manual"]?.asString
+                outcomes.append(ArtifactOutcome(kind: kind, name: manualName ?? artifact.jsonString(), succeeded: false))
             }
         case "generate_completions_from_executable":
             if let commands = generateCompletionsPlan(from: artifact, paths: artifactPaths) {
                 let sourceDisplay = artifact.asObject?[kind]?.asArray?.first?.asString ?? kind
-                stdoutFragment("\(Format.bold)\(kind)\(Format.reset)\t\(sourceDisplay)")
-                status = installCompletions(commands)
+                spinner?.setMessage("Generating completions for \(sourceDisplay)")
+                let statuses = installCompletions(commands)
+                for (command, status) in zip(commands, statuses) {
+                    outcomes.append(ArtifactOutcome(
+                        kind: kind,
+                        name: pathBaseName(command.destinationPath),
+                        succeeded: status == 0
+                    ))
+                }
             } else {
-                stdoutFragment("\(Format.bold)unknown\(Format.reset)\t\(artifact.jsonString()) ")
-                status = 1
+                outcomes.append(ArtifactOutcome(kind: kind, name: artifact.jsonString(), succeeded: false))
             }
         default:
-            stdoutFragment("\(Format.bold)unknown\(Format.reset)\t\(artifact.jsonString()) ")
-            status = 1
-        }
-
-        if status != 0 {
-            stdoutLine(" \(Format.bold)not ok\(Format.reset)")
-            failed = true
-        } else {
-            stdoutLine(" \(Format.bold)ok\(Format.reset)")
+            outcomes.append(ArtifactOutcome(kind: kind, name: artifact.jsonString(), succeeded: false))
         }
     }
 
-    if failed {
-        throw SpigotError.artifactInstallFailed
-    }
+    return outcomes
 }

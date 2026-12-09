@@ -285,6 +285,106 @@ func artifactKind(_ artifact: JSONValue) -> String {
     return object.keys.filter { $0 != "target" }.sorted().first ?? "unknown"
 }
 
+/// One entry in `info`'s artifact list: an installed file name, the kind
+/// of artifact it came from, and whether it is an executable (displayed
+/// blue with a trailing `*`, as in `ls -F` output).
+struct ArtifactFileEntry: Equatable {
+    var name: String
+    var kind: String
+    var isExecutable: Bool = false
+}
+
+/// Artifact kinds whose installed form is an executable.
+func isExecutableArtifactKind(_ kind: String) -> Bool {
+    kind == "binary" || kind == "command_wrapper"
+}
+
+/// Styles an artifact name for display: app artifacts in green,
+/// executables in blue with a trailing `*` (as in `ls -F` output), and
+/// everything else uncolored.
+func styledArtifactName(
+    _ name: String,
+    kind: String,
+    isExecutable: Bool = false,
+    bold: Bool
+) -> String {
+    let executable = isExecutable || isExecutableArtifactKind(kind)
+    let displayName = executable ? name + "*" : name
+
+    var prefix = ""
+    if bold {
+        prefix += Format.bold
+    }
+    if kind == "app" {
+        prefix += Format.green
+    } else if executable {
+        prefix += Format.blue
+    }
+    guard !prefix.isEmpty else { return displayName }
+    return prefix + displayName + Format.reset
+}
+
+/// The installed file names of every installable artifact, in artifact
+/// order and de-duplicated — the list shown by `info`. Filenames are the
+/// names artifacts are installed *as* (an app's destination name, a
+/// binary's target name in the prefix `bin`, a package's file name, a
+/// font's file name, ...), not their staged source paths. Silent kinds
+/// (`zap`, `uninstall`, pre/postflight steps, ...) are skipped.
+func artifactFileEntries(in artifacts: [JSONValue]) -> [ArtifactFileEntry] {
+    var entries: [ArtifactFileEntry] = []
+    var seen = Set<String>()
+
+    func appendEntry(_ name: String?, kind: String, isExecutable: Bool = false) {
+        guard let name, !name.isEmpty, !seen.contains(name) else { return }
+        seen.insert(name)
+        entries.append(ArtifactFileEntry(name: name, kind: kind, isExecutable: isExecutable))
+    }
+
+    for artifact in artifacts {
+        let kind = artifactKind(artifact)
+        if isSilentArtifactKind(kind) {
+            continue
+        }
+        let object = artifact.asObject
+        let array = object?[kind]?.asArray
+        let sourceRaw = array?.first?.asString
+
+        switch kind {
+        case "app":
+            appendEntry(appInstallPlan(from: artifact)?.destinationName, kind: kind)
+        case "pkg":
+            appendEntry(pkgFile(from: artifact).map(pathBaseName), kind: kind)
+        case "command_wrapper":
+            appendEntry(sourceRaw, kind: kind, isExecutable: true)
+        case "installer":
+            if let manual = array?.first?.asObject?["manual"]?.asString {
+                appendEntry(pathBaseName(manual), kind: kind)
+            } else if let executable = array?.first?.asObject?["script"]?.asObject?["executable"]?.asString {
+                appendEntry(pathBaseName(executable), kind: kind, isExecutable: true)
+            }
+        case "generate_completions_from_executable":
+            let baseName = array?.last?.asObject?["base_name"]?.asString
+            appendEntry(baseName ?? sourceRaw.map(pathBaseName), kind: kind)
+        case _ where linkArtifactKinds.contains(kind) || copyArtifactKinds.contains(kind):
+            if let target = object?["target"]?.asString {
+                appendEntry(pathBaseName(target), kind: kind, isExecutable: kind == "binary")
+            } else if let nested = (array ?? []).dropFirst().compactMap({ $0.asObject?["target"]?.asString }).first {
+                appendEntry(pathBaseName(nested), kind: kind, isExecutable: kind == "binary")
+            } else {
+                appendEntry(sourceRaw.map(pathBaseName), kind: kind, isExecutable: kind == "binary")
+            }
+        default:
+            appendEntry(sourceRaw.map(pathBaseName), kind: kind)
+        }
+    }
+
+    return entries
+}
+
+func artifactFileNames(in artifacts: [JSONValue]) -> [String] {
+    artifactFileEntries(in: artifacts).map(\.name)
+}
+
 /// App names for `info`: every string element of every `app` artifact array,
 /// matching `jq '.artifacts[] | select(has("app")) | .app[] | select(type == "string")'`.
 func appNames(in artifacts: [JSONValue]) -> [String] {
