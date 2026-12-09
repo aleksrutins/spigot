@@ -70,6 +70,48 @@ enum CLI {
                     stderrLine("\(error)")
                     return 1
                 }
+            case "remove", "rm", "uninstall":
+                guard requireArgument() else {
+                    stdoutWrite(formatHelp(programName: programName))
+                    return 1
+                }
+                let spinner = Spinner(message: "Removing \(argument)")
+                spinner.start()
+                do {
+                    let outcomes = try await runRemove(
+                        name: argument,
+                        api: api,
+                        cache: cache,
+                        spinner: spinner
+                    )
+                    spinner.stop()
+                    for outcome in outcomes {
+                        stdoutLine(formatArtifactOutcome(outcome, removing: true))
+                    }
+                    return outcomes.allSatisfy(\.succeeded) ? 0 : 1
+                } catch let error as SpigotError {
+                    spinner.stop()
+                    renderError(error)
+                    return 1
+                } catch {
+                    spinner.stop()
+                    stderrLine("\(error)")
+                    return 1
+                }
+            case "clean":
+                let spinner = Spinner(message: "Deleting cache...")
+                spinner.start()
+                let cleaned = runClean(cache: cache, spinner: spinner)
+                spinner.stop()
+                if cleaned {
+                    stdoutLine(formatArtifactOutcome(
+                        ArtifactOutcome(kind: "cache", name: "~/.cache/spigot", succeeded: true),
+                        removing: true
+                    ))
+                    return 0
+                }
+                stderrLine("Failed to delete the cache at \(cache.cacheDirectory).")
+                return 1
             case "search", "s":
                 guard requireArgument() else {
                     stdoutWrite(formatHelp(programName: programName))

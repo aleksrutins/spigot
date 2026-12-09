@@ -14,7 +14,8 @@ struct CachePaths {
         return CachePaths(home: home)
     }
 
-    private var baseDirectory: String {
+    /// The cache root, `~/.cache/spigot` — what `spigot clean` deletes.
+    var cacheDirectory: String {
         "\(home)/.cache/spigot"
     }
 
@@ -26,15 +27,15 @@ struct CachePaths {
     }
 
     func downloadDirectory(for caskName: String) -> String {
-        joinPath(joinPath(baseDirectory, "dl"), caskName)
+        joinPath(joinPath(cacheDirectory, "dl"), caskName)
     }
 
     func extractDirectory(for caskName: String) -> String {
-        joinPath(joinPath(baseDirectory, "extract"), caskName)
+        joinPath(joinPath(cacheDirectory, "extract"), caskName)
     }
 
     func mountDirectory(for caskName: String) -> String {
-        joinPath(joinPath(baseDirectory, "mnt"), caskName)
+        joinPath(joinPath(cacheDirectory, "mnt"), caskName)
     }
 
     /// The path a download is saved to, creating the download directory
@@ -56,6 +57,7 @@ enum SystemTool {
     static let installer = "/usr/sbin/installer"
     static let sudo = "/usr/bin/sudo"
     static let git = "/usr/bin/git"
+    static let pkgutil = "/usr/sbin/pkgutil"
 }
 
 @discardableResult
@@ -399,13 +401,28 @@ func downloadCask(
 /// into an old copy, either of which can break code signing ("app is
 /// damaged"). The new copy is staged first so a failed copy can't leave
 /// you with nothing installed.
-func installByCopying(source: String, destination: String) -> Int32 {
+///
+/// The staged copy (`<name>.spigot-new`) lives in `stagingDirectory`
+/// inside the cache, *not* next to the destination: a staged `.app`
+/// sitting in `/Applications` gets registered by LaunchServices, and
+/// that ghost registration (`X.app.spigot-new`) lingers in its database
+/// — showing up as a phantom app — long after the stage is renamed into
+/// place. The stage is also always cleaned up on failure, and a
+/// destination that can't be removed as the current user (root-owned
+/// installs) is retried with `sudo rm`.
+func installByCopying(
+    source: String,
+    destination: String,
+    stagingDirectory: String,
+    spinner: Spinner? = nil
+) -> Int32 {
     let parent = (destination as NSString).deletingLastPathComponent
     if !parent.isEmpty {
         ensureDirectory(parent)
     }
+    ensureDirectory(stagingDirectory)
 
-    let stage = destination + ".spigot-new"
+    let stage = joinPath(stagingDirectory, pathBaseName(destination) + ".spigot-new")
 
     removePathIfExists(stage)
     guard runProcess(SystemTool.ditto, arguments: [source, stage]) == 0 else {
@@ -413,16 +430,31 @@ func installByCopying(source: String, destination: String) -> Int32 {
         return 1
     }
     removePathIfExists(destination)
+    if FileManager.default.fileExists(atPath: destination) {
+        spinner?.pause()
+        let rmStatus = runProcess(SystemTool.sudo, arguments: ["rm", "-rf", "--", destination])
+        spinner?.resume()
+        guard rmStatus == 0, !FileManager.default.fileExists(atPath: destination) else {
+            removePathIfExists(stage)
+            return 1
+        }
+    }
     do {
         try FileManager.default.moveItem(atPath: stage, toPath: destination)
         return 0
     } catch {
+        removePathIfExists(stage)
         return 1
     }
 }
 
-func installApp(source: String, destination: String) -> Int32 {
-    installByCopying(source: source, destination: destination)
+func installApp(
+    source: String,
+    destination: String,
+    stagingDirectory: String,
+    spinner: Spinner? = nil
+) -> Int32 {
+    installByCopying(source: source, destination: destination, stagingDirectory: stagingDirectory, spinner: spinner)
 }
 
 /// Removes an existing file or symlink at `path` (never a directory)
@@ -507,6 +539,18 @@ func registerFont(at path: String) -> Bool {
         &error
     )
     return registered
+}
+
+/// Unregisters a font file from fontd at user scope (the counterpart of
+/// `registerFont`, used by `remove`). Best effort; result ignored.
+@discardableResult
+func unregisterFont(at path: String) -> Bool {
+    var error: Unmanaged<CFError>?
+    return CTFontManagerUnregisterFontsForURL(
+        URL(fileURLWithPath: path) as CFURL,
+        .user,
+        &error
+    )
 }
 
 /// Runs a cask's `installer` script artifact, via sudo when it asks for it.
@@ -623,14 +667,20 @@ struct ArtifactOutcome: Equatable {
     var isExecutable: Bool = false
 }
 
-/// One summary line: a green ✓ (or red ✗ on failure), the bracketed
-/// artifact kind, and the artifact's name in bold — app artifacts in
-/// green, executables in blue with a trailing `*` — e.g.
-/// `✓ [app] Herdr.app`, `✓ [binary] herdr-app*`.
-func formatArtifactOutcome(_ outcome: ArtifactOutcome) -> String {
-    let symbol = outcome.succeeded
-        ? "\(Format.green)✓\(Format.reset)"
-        : "\(Format.red)✗\(Format.reset)"
+/// One summary line: a green ✓ on install (or green 🗑️ on removal;
+/// red ✗ on failure either way), the bracketed artifact kind, and the
+/// artifact's name in bold — app artifacts in green, executables in
+/// blue with a trailing `*` — e.g. `✓ [app] Herdr.app` on install,
+/// `🗑️ [binary] herdr-app*` on removal.
+func formatArtifactOutcome(_ outcome: ArtifactOutcome, removing: Bool = false) -> String {
+    let symbol: String
+    if outcome.succeeded {
+        symbol = removing
+            ? "\(Format.green)🗑️\(Format.reset)"
+            : "\(Format.green)✓\(Format.reset)"
+    } else {
+        symbol = "\(Format.red)✗\(Format.reset)"
+    }
     let name = styledArtifactName(
         outcome.name,
         kind: outcome.kind,
@@ -770,7 +820,9 @@ func extractAndInstallArtifacts(
             spinner?.setMessage("Installing app \(plan.destinationName)")
             let status = installApp(
                 source: joinPath(extractOut, plan.source),
-                destination: joinPath("/Applications", plan.destinationName)
+                destination: joinPath("/Applications", plan.destinationName),
+                stagingDirectory: joinPath(cache.cacheDirectory, "staging"),
+                spinner: spinner
             )
             outcomes.append(ArtifactOutcome(kind: kind, name: plan.destinationName, succeeded: status == 0))
         case "binary", "manpage", "bash_completion", "zsh_completion", "fish_completion",
@@ -785,7 +837,12 @@ func extractAndInstallArtifacts(
             spinner?.setMessage("Installing \(kind) \(artifactName)")
             let status = plan.action == .link
                 ? installByLinking(source: plan.sourcePath, destination: plan.destinationPath)
-                : installByCopying(source: plan.sourcePath, destination: plan.destinationPath)
+                : installByCopying(
+                    source: plan.sourcePath,
+                    destination: plan.destinationPath,
+                    stagingDirectory: joinPath(cache.cacheDirectory, "staging"),
+                    spinner: spinner
+                )
             if kind == "font", status == 0 {
                 // Copying a font into ~/Library/Fonts is not always enough
                 // for fontd/Font Book to pick it up, so register it
@@ -837,4 +894,227 @@ func extractAndInstallArtifacts(
     }
 
     return outcomes
+}
+
+/// Removes whatever is installed at `path` (a file, bundle or symlink;
+/// symlinks are unlinked, never followed). Missing paths count as
+/// success, so removal is idempotent. Root-owned installs that the
+/// current user cannot delete are retried with `sudo rm -rf`.
+func removeInstalledPath(_ path: String, home: String, spinner: Spinner? = nil) -> Int32 {
+    let protectedPaths: Set<String> = ["/", "/Applications", "/Library", home]
+    guard path.hasPrefix("/"), !protectedPaths.contains(path) else { return 1 }
+    guard pathExistsForRemoval(path) else { return 0 }
+
+    do {
+        try FileManager.default.removeItem(atPath: path)
+        return 0
+    } catch {
+        spinner?.pause()
+        let status = runProcess(SystemTool.sudo, arguments: ["rm", "-rf", "--", path])
+        spinner?.resume()
+        return status
+    }
+}
+
+func pathExistsForRemoval(_ path: String) -> Bool {
+    FileManager.default.fileExists(atPath: path)
+        || (try? FileManager.default.destinationOfSymbolicLink(atPath: path)) != nil
+}
+
+/// Expands a path pattern (which may contain `*`/`?`/`[` glob components,
+/// as uninstall `delete`/`trash` paths often do) against the filesystem,
+/// after variable expansion. Non-glob paths return themselves.
+func expandGlobPath(_ rawPath: String, paths: ArtifactPaths) -> [String] {
+    let expanded = paths.expandPath(rawPath)
+    guard expanded.contains("*") || expanded.contains("?") || expanded.contains("[") else {
+        return [expanded]
+    }
+
+    var bases = ["/"]
+    for component in expanded.split(separator: "/", omittingEmptySubsequences: true).map(String.init) {
+        if component.contains("*") || component.contains("?") || component.contains("[") {
+            var next: [String] = []
+            for base in bases {
+                guard let entries = try? FileManager.default.contentsOfDirectory(atPath: base) else { continue }
+                for entry in entries.sorted() where fnmatch(component, entry, 0) == 0 {
+                    next.append(joinPath(base, entry))
+                }
+            }
+            bases = next
+        } else {
+            bases = bases.map { joinPath($0, component) }
+        }
+        if bases.isEmpty { break }
+    }
+    return bases
+}
+
+/// Removes a cask's installed artifacts in reverse declaration order
+/// (so e.g. binaries linking into an app go away before the app), then
+/// the file-removal directives of its `uninstall` stanza (`pkgutil`
+/// receipts not already forgotten via a `pkg` artifact, `delete` paths
+/// removed, `trash` paths moved to the Trash). `zap` preferences and
+/// process directives (`quit`, `launchctl`, ...) are left alone.
+/// Returns one outcome per artifact/directive attempted, for the
+/// caller's summary list.
+func removeDeclaredArtifacts(
+    caskName: String,
+    artifacts: [JSONValue],
+    cache: CachePaths,
+    spinner: Spinner? = nil
+) -> [ArtifactOutcome] {
+    let paths = ArtifactPaths(
+        extractDirectory: cache.extractDirectory(for: caskName),
+        caskName: caskName,
+        home: cache.home,
+        spigotPrefix: cache.spigotPrefix
+    )
+    let pkgutilIDs = uninstallPkgutilIDs(in: artifacts)
+    var forgottenIDs = Set<String>()
+    var outcomes: [ArtifactOutcome] = []
+
+    func forgetPkgutilIDs(_ ids: [String]) -> [Bool] {
+        spinner?.pause()
+        var results: [Bool] = []
+        for id in ids {
+            forgottenIDs.insert(id)
+            results.append(
+                runProcess(SystemTool.sudo, arguments: [SystemTool.pkgutil, "--forget", id], stdoutToNull: true) == 0
+            )
+        }
+        spinner?.resume()
+        return results
+    }
+
+    for artifact in artifacts.reversed() {
+        let kind = artifactKind(artifact)
+        if isSilentArtifactKind(kind) {
+            continue
+        }
+
+        switch kind {
+        case "pkg":
+            let packageFile = pkgFile(from: artifact) ?? ""
+            let name = pathBaseName(packageFile)
+            spinner?.setMessage("Removing pkg \(name)")
+            // A pkg's payload is removed by forgetting its receipts; the
+            // identifiers come from the cask's uninstall stanza.
+            let results = forgetPkgutilIDs(pkgutilIDs)
+            outcomes.append(ArtifactOutcome(
+                kind: kind,
+                name: name,
+                succeeded: !results.isEmpty && results.allSatisfy { $0 }
+            ))
+        case "app":
+            guard let plan = appInstallPlan(from: artifact) else {
+                outcomes.append(ArtifactOutcome(kind: kind, name: appNames(in: [artifact]).first ?? artifact.jsonString(), succeeded: false))
+                break
+            }
+            spinner?.setMessage("Removing app \(plan.destinationName)")
+            let status = removeInstalledPath(
+                joinPath("/Applications", plan.destinationName),
+                home: cache.home,
+                spinner: spinner
+            )
+            outcomes.append(ArtifactOutcome(kind: kind, name: plan.destinationName, succeeded: status == 0))
+        case "binary", "manpage", "bash_completion", "zsh_completion", "fish_completion",
+             "font", "suite", "qlplugin", "prefpane", "screen_saver", "service",
+             "dictionary", "keyboard_layout", "input_method", "colorpicker",
+             "audio_unit_plugin", "vst_plugin", "vst3_plugin", "app_image", "artifact":
+            guard let plan = genericArtifactPlan(from: artifact, paths: paths) else {
+                outcomes.append(ArtifactOutcome(kind: kind, name: artifact.jsonString(), succeeded: false))
+                break
+            }
+            let name = pathBaseName(plan.destinationPath)
+            spinner?.setMessage("Removing \(kind) \(name)")
+            if kind == "font" {
+                unregisterFont(at: plan.destinationPath)
+            }
+            let status = removeInstalledPath(plan.destinationPath, home: cache.home, spinner: spinner)
+            outcomes.append(ArtifactOutcome(kind: kind, name: name, succeeded: status == 0, isExecutable: kind == "binary"))
+        case "command_wrapper":
+            guard let plan = commandWrapperPlan(from: artifact, paths: paths) else {
+                outcomes.append(ArtifactOutcome(kind: kind, name: artifact.jsonString(), succeeded: false))
+                break
+            }
+            spinner?.setMessage("Removing command_wrapper \(plan.name)")
+            let status = removeInstalledPath(plan.destinationPath, home: cache.home, spinner: spinner)
+            outcomes.append(ArtifactOutcome(kind: kind, name: plan.name, succeeded: status == 0, isExecutable: true))
+        case "installer":
+            // What an installer script/manual install put on disk is not
+            // declared by the artifact itself; any files it installed are
+            // covered by the uninstall stanza's delete/trash lists below.
+            let scriptPlan = installerScriptPlan(from: artifact, paths: paths)
+            let manualName = artifact.asObject?["installer"]?.asArray?.first?.asObject?["manual"]?.asString
+            let name = manualName.map(pathBaseName)
+                ?? scriptPlan.map { pathBaseName($0.executablePath) }
+                ?? artifact.jsonString()
+            outcomes.append(ArtifactOutcome(kind: kind, name: name, succeeded: false, isExecutable: scriptPlan != nil))
+        case "generate_completions_from_executable":
+            guard let commands = generateCompletionsPlan(from: artifact, paths: paths) else {
+                outcomes.append(ArtifactOutcome(kind: kind, name: artifact.jsonString(), succeeded: false))
+                break
+            }
+            for command in commands {
+                let name = pathBaseName(command.destinationPath)
+                spinner?.setMessage("Removing \(kind) \(name)")
+                let status = removeInstalledPath(command.destinationPath, home: cache.home, spinner: spinner)
+                outcomes.append(ArtifactOutcome(kind: kind, name: name, succeeded: status == 0))
+            }
+        default:
+            if let target = artifact.asObject?["target"]?.asString {
+                let destination = paths.expandPath(target)
+                let name = pathBaseName(destination)
+                spinner?.setMessage("Removing \(kind) \(name)")
+                let status = removeInstalledPath(destination, home: cache.home, spinner: spinner)
+                outcomes.append(ArtifactOutcome(kind: kind, name: name, succeeded: status == 0))
+            } else {
+                outcomes.append(ArtifactOutcome(kind: kind, name: artifact.jsonString(), succeeded: false))
+            }
+        }
+    }
+
+    // Package receipts the `pkg` handling above didn't already forget.
+    let remainingIDs = pkgutilIDs.filter { !forgottenIDs.contains($0) }
+    if !remainingIDs.isEmpty {
+        spinner?.setMessage("Forgetting pkgutil receipts")
+        for (id, succeeded) in zip(remainingIDs, forgetPkgutilIDs(remainingIDs)) {
+            outcomes.append(ArtifactOutcome(kind: "uninstall", name: id, succeeded: succeeded))
+        }
+    }
+
+    for rawPath in uninstallDirectiveStrings(in: artifacts, key: "delete") {
+        for path in expandGlobPath(rawPath, paths: paths) where pathExistsForRemoval(path) {
+            let name = pathBaseName(path)
+            spinner?.setMessage("Removing uninstall \(name)")
+            let status = removeInstalledPath(path, home: cache.home, spinner: spinner)
+            outcomes.append(ArtifactOutcome(kind: "uninstall", name: name, succeeded: status == 0))
+        }
+    }
+
+    for rawPath in uninstallDirectiveStrings(in: artifacts, key: "trash") {
+        for path in expandGlobPath(rawPath, paths: paths) where pathExistsForRemoval(path) {
+            let name = pathBaseName(path)
+            spinner?.setMessage("Removing uninstall \(name)")
+            let status: Int32
+            do {
+                try FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil)
+                status = 0
+            } catch {
+                status = removeInstalledPath(path, home: cache.home, spinner: spinner)
+            }
+            outcomes.append(ArtifactOutcome(kind: "uninstall", name: name, succeeded: status == 0))
+        }
+    }
+
+    return outcomes
+}
+
+/// Deletes the whole cache directory (`~/.cache/spigot`). Installed
+/// artifacts and the Spigot prefix are not cache and are left alone.
+/// Returns whether the cache is gone afterwards.
+@discardableResult
+func runClean(cache: CachePaths, spinner: Spinner? = nil) -> Bool {
+    spinner?.setMessage("Deleting cache...")
+    return removePathIfExists(cache.cacheDirectory)
 }

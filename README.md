@@ -13,9 +13,12 @@ Commands:
 install <package>    Install a package.
 info <package>       View info about a package.
 search <query>       Search for packages by token.
+remove <package>     Remove a package.
+clean                Delete the cache.
 ```
 
-(`i`, `in` and `s` work as short aliases for the three commands.)
+(`i`, `in` and `s` work as short aliases for the first three commands;
+`remove` also answers to `rm` and `uninstall`.)
 
 For example:
 
@@ -39,7 +42,8 @@ line per artifact:
 
 App artifact names are shown in green and executables in blue with a
 trailing `*` (as in `ls -F` output); failures get a red ✗ instead of the
-green ✓. When stdout/stderr are not terminals, no spinner or progress bar
+green ✓. `remove` and `clean` summaries use a 🗑️ instead of the ✓.
+When stdout/stderr are not terminals, no spinner or progress bar
 is drawn and only the summary list (and any error) is printed.
 
 `spigot info <package>` prints the bold token and name, the italic
@@ -60,6 +64,22 @@ Graphical client for Git version control
 streamed (header first, then one row per match as it's processed) from a
 single cask-list request, whose entries already carry the name and
 description — no per-match fetches.
+
+`spigot remove <package>` (aliases `rm`, `uninstall`) walks the cask's
+declared artifacts in reverse order and removes what they installed —
+apps from `/Applications`, prefix binaries/completions, fonts (also
+unregistering them with fontd), and the other copy/link artifacts at
+their declared targets — with the same spinner + summary UI as install.
+For `pkg` casks, whose payload files aren't declared by the artifact
+itself, it forgets the package receipts listed in the cask's `uninstall`
+stanza (`sudo pkgutil --forget`) and then applies that stanza's `delete`
+and `trash` file-removal directives. Root-owned files fall back to
+`sudo rm`. Removal is idempotent (already-missing files count as
+success), `zap` preferences are left alone, and script/manual
+`installer` payloads are reported as failing since their on-disk results
+aren't declared. `spigot clean` deletes the whole `~/.cache/spigot`
+download/extraction cache (installed artifacts and the
+`~/.local/share/spigot` prefix are not cache and are kept).
 
 Downloads are cached under `~/.cache/spigot/` (`dl/`, `extract/`, `mnt/`),
 exactly as in the original Bash version, and are SHA-256 verified against

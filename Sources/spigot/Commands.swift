@@ -165,6 +165,22 @@ func runInstall(
     )
 }
 
+func runRemove(
+    name: String,
+    api: BrewAPI,
+    cache: CachePaths,
+    spinner: Spinner
+) async throws -> [ArtifactOutcome] {
+    let cask = try await api.fetchCask(name)
+    spinner.setMessage("Removing \(cask.name.first ?? cask.token)")
+    return removeDeclaredArtifacts(
+        caskName: name,
+        artifacts: cask.artifacts,
+        cache: cache,
+        spinner: spinner
+    )
+}
+
 func runSearch(query: String, api: BrewAPI) async throws {
     let regex = try compileSearchRegex(query)
 
@@ -201,5 +217,7 @@ func formatHelp(programName: String) -> String {
     \(Format.boldText("install")) \(Format.italicText("<package>"))    Install a package.
     \(Format.boldText("info")) \(Format.italicText("<package>"))       View info about a package.
     \(Format.boldText("search")) \(Format.italicText("<query>"))       Search for packages by token.
+    \(Format.boldText("remove")) \(Format.italicText("<package>"))     Remove a package.
+    \(Format.boldText("clean"))                Delete the cache.
     """ + "\n"
 }

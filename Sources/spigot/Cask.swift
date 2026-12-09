@@ -435,6 +435,34 @@ func pkgFile(from artifact: JSONValue) -> String? {
     artifact.asObject?["pkg"]?.asArray?.first?.asString
 }
 
+/// String values of one directive (`pkgutil`, `delete`, `trash`, ...)
+/// across all `uninstall` artifacts. Each directive value may be a single
+/// string or a list of strings. Used by `remove`, whose handling of `pkg`
+/// artifacts (and of files a package installed outside the artifacts
+/// spigot installs itself) comes from the cask's uninstall stanza.
+func uninstallDirectiveStrings(in artifacts: [JSONValue], key: String) -> [String] {
+    var values: [String] = []
+    for artifact in artifacts where artifactKind(artifact) == "uninstall" {
+        for element in artifact.asObject?["uninstall"]?.asArray ?? [] {
+            switch element.asObject?[key] {
+            case .string(let value):
+                values.append(value)
+            case .array(let array):
+                values.append(contentsOf: array.compactMap(\.asString))
+            default:
+                break
+            }
+        }
+    }
+    return values
+}
+
+/// Package identifiers declared for `pkgutil --forget` when removing a
+/// `pkg` cask.
+func uninstallPkgutilIDs(in artifacts: [JSONValue]) -> [String] {
+    uninstallDirectiveStrings(in: artifacts, key: "pkgutil")
+}
+
 /// Resolves the variable-laden paths found in cask artifacts. Homebrew
 /// artifact sources and targets use variables such as `$APPDIR` (the
 /// `/Applications` directory), `$HOMEBREW_PREFIX` (Homebrew's installation

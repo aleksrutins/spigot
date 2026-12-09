@@ -196,6 +196,8 @@ private func tokenMatchesNoThrow(query: String, token: String) -> Bool {
     \(bold)install\(reset) \(italic)<package>\(reset)    Install a package.
     \(bold)info\(reset) \(italic)<package>\(reset)       View info about a package.
     \(bold)search\(reset) \(italic)<query>\(reset)       Search for packages by token.
+    \(bold)remove\(reset) \(italic)<package>\(reset)     Remove a package.
+    \(bold)clean\(reset)                Delete the cache.
     """ + "\n"
     #expect(formatHelp(programName: "spigot") == expected)
 }
@@ -409,6 +411,15 @@ private func tokenMatchesNoThrow(query: String, token: String) -> Bool {
         formatArtifactOutcome(ArtifactOutcome(kind: "installer", name: "Adobe AIR Installer", succeeded: true, isExecutable: true))
             == "\(green)✓\(reset) [installer] \(bold)\(blue)Adobe AIR Installer*\(reset)"
     )
+    // Removal replaces the checkmark with a trash can; failures stay ✗.
+    #expect(
+        formatArtifactOutcome(ArtifactOutcome(kind: "binary", name: "herdr-app", succeeded: true), removing: true)
+            == "\(green)🗑️\(reset) [binary] \(bold)\(blue)herdr-app*\(reset)"
+    )
+    #expect(
+        formatArtifactOutcome(ArtifactOutcome(kind: "app", name: "Herdr.app", succeeded: false), removing: true)
+            == "\(red)✗\(reset) [app] \(bold)\(green)Herdr.app\(reset)"
+    )
 }
 
 @Test func artifactKindIgnoresTargetCompanionKey() throws {
@@ -571,8 +582,35 @@ private var testArtifactPaths: ArtifactPaths {
     try Data("tool-bytes".utf8).write(to: URL(fileURLWithPath: source))
 
     let destination = root.appendingPathComponent("prefix/bin/tool").path
-    #expect(installByCopying(source: source, destination: destination) == 0)
+    let staging = root.appendingPathComponent("staging").path
+    #expect(installByCopying(source: source, destination: destination, stagingDirectory: staging) == 0)
     #expect(try String(contentsOfFile: destination, encoding: .utf8) == "tool-bytes")
+    // No staged copy is left behind, in the staging directory or next to
+    // the destination (where LaunchServices would register it).
+    #expect((try? FileManager.default.contentsOfDirectory(atPath: staging))?.isEmpty == true)
+    #expect((try? FileManager.default.contentsOfDirectory(atPath: (destination as NSString).deletingLastPathComponent)) == ["tool"])
+}
+
+@Test func installByCopyingFailureLeavesNoStage() throws {
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("spigot-tests-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let staging = root.appendingPathComponent("staging").path
+    let destination = root.appendingPathComponent("apps/Foo.app").path
+
+    // Missing source: ditto fails, and neither a stage nor a partial
+    // destination may remain.
+    #expect(
+        installByCopying(
+            source: root.appendingPathComponent("missing/Foo.app").path,
+            destination: destination,
+            stagingDirectory: staging
+        ) == 1
+    )
+    #expect(!FileManager.default.fileExists(atPath: destination))
+    #expect((try? FileManager.default.contentsOfDirectory(atPath: staging))?.isEmpty == true)
 }
 
 @Test func installCommandWrapperWritesExecutableScript() throws {
@@ -700,6 +738,145 @@ private var testArtifactPaths: ArtifactPaths {
     try Data("this is not a font".utf8).write(to: notAFont)
     #expect(!registerFont(at: notAFont.path))
     #expect(!registerFont(at: root.appendingPathComponent("missing.ttf").path))
+}
+
+@Test func uninstallDirectiveParsing() throws {
+    let artifacts: [JSONValue] = [
+        try decodeJSONValue(#"{"uninstall": [{"pkgutil": "us.zoom.pkg.videomeeting", "delete": ["/Applications/zoom.us.app", "/Library/Logs/zoom.us*"], "trash": "~/Library/Caches/Zoom", "quit": "us.zoom.xos"}]}"#),
+        try decodeJSONValue(#"{"pkg": ["Zoom.pkg"]}"#),
+        try decodeJSONValue(#"{"app": ["Zoom.app"]}"#),
+    ]
+    #expect(uninstallPkgutilIDs(in: artifacts) == ["us.zoom.pkg.videomeeting"])
+    #expect(uninstallDirectiveStrings(in: artifacts, key: "delete") == ["/Applications/zoom.us.app", "/Library/Logs/zoom.us*"])
+    #expect(uninstallDirectiveStrings(in: artifacts, key: "trash") == ["~/Library/Caches/Zoom"])
+    #expect(uninstallDirectiveStrings(in: artifacts, key: "missing") == [])
+}
+
+@Test func globPathExpansion() throws {
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("spigot-tests-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    for relative in ["logs/a.log", "logs/b.txt", "logs/c.log", "other/d.log"] {
+        let file = root.appendingPathComponent(relative)
+        try FileManager.default.createDirectory(
+            atPath: (file.path as NSString).deletingLastPathComponent,
+            withIntermediateDirectories: true
+        )
+        try Data("x".utf8).write(to: file)
+    }
+
+    let paths = ArtifactPaths(
+        extractDirectory: root.path,
+        caskName: "test",
+        home: root.path,
+        spigotPrefix: root.path + "/prefix"
+    )
+    #expect(expandGlobPath("$HOME/logs/*.log", paths: paths) == [
+        root.appendingPathComponent("logs/a.log").path,
+        root.appendingPathComponent("logs/c.log").path,
+    ])
+    #expect(expandGlobPath("$HOME/logs/*.missing", paths: paths) == [])
+    #expect(expandGlobPath("$HOME/logs/b.txt", paths: paths) == [root.appendingPathComponent("logs/b.txt").path])
+    #expect(expandGlobPath("logs/*.log", paths: paths).count == 2)
+}
+
+@Test func removeInstalledPathBehavior() throws {
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("spigot-tests-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let file = root.appendingPathComponent("file.txt")
+    try Data("bye".utf8).write(to: file)
+    #expect(removeInstalledPath(file.path, home: root.path) == 0)
+    #expect(!FileManager.default.fileExists(atPath: file.path))
+    // Already gone counts as success; protected paths are refused.
+    #expect(removeInstalledPath(file.path, home: root.path) == 0)
+    #expect(removeInstalledPath("/", home: root.path) == 1)
+    #expect(removeInstalledPath("/Applications", home: root.path) == 1)
+    #expect(removeInstalledPath(root.path, home: root.path) == 1)
+
+    // A symlink is unlinked, not followed.
+    let target = root.appendingPathComponent("target.txt")
+    try Data("keep".utf8).write(to: target)
+    let link = root.appendingPathComponent("link")
+    try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: target.path)
+    #expect(removeInstalledPath(link.path, home: root.path) == 0)
+    #expect(try String(contentsOf: target, encoding: .utf8) == "keep")
+}
+
+@Test func removeDeclaredArtifactsInTempHome() throws {
+    let home = FileManager.default.temporaryDirectory
+        .appendingPathComponent("spigot-tests-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: home) }
+
+    let cache = CachePaths(home: home.path)
+
+    let fontFile = home.appendingPathComponent("Library/Fonts/Foo.ttf")
+    let binaryLink = cache.spigotPrefix + "/bin/foo-tool"
+    let completionsDir = cache.spigotPrefix + "/share/zsh/site-functions"
+    for path in [fontFile.path, binaryLink, completionsDir + "/_foo-tool"] {
+        try FileManager.default.createDirectory(
+            atPath: (path as NSString).deletingLastPathComponent,
+            withIntermediateDirectories: true
+        )
+        try Data("payload".utf8).write(to: URL(fileURLWithPath: path))
+    }
+    // Make the binary a symlink into a fake installed app, as install does.
+    let appBinary = home.appendingPathComponent("Applications/Foo.app/Contents/MacOS/foo-tool")
+    try FileManager.default.createDirectory(
+        atPath: (appBinary.path as NSString).deletingLastPathComponent,
+        withIntermediateDirectories: true
+    )
+    try Data("binary".utf8).write(to: appBinary)
+    try FileManager.default.removeItem(atPath: binaryLink)
+    try FileManager.default.createSymbolicLink(atPath: binaryLink, withDestinationPath: appBinary.path)
+
+    let artifacts: [JSONValue] = [
+        try decodeJSONValue(#"{"font": ["Foo.ttf"], "target": "/$HOME/Library/Fonts/Foo.ttf"}"#),
+        try decodeJSONValue(#"{"binary": ["$APPDIR/Foo.app/Contents/MacOS/foo-tool"], "target": "$HOMEBREW_PREFIX/bin/foo-tool"}"#),
+        try decodeJSONValue(#"{"zsh_completion": ["completions/_foo-tool"], "target": "$HOMEBREW_PREFIX/share/zsh/site-functions/_foo-tool"}"#),
+        try decodeJSONValue(#"{"zap": [{"trash": ["~/Library/Caches/Foo"]}]}"#),
+    ]
+
+    let outcomes = removeDeclaredArtifacts(
+        caskName: "foo",
+        artifacts: artifacts,
+        cache: cache,
+        spinner: Spinner()
+    )
+
+    // Reverse declaration order; zap is skipped.
+    let kinds = outcomes.map(\.kind)
+    let allSucceeded = outcomes.allSatisfy(\.succeeded)
+    #expect(kinds == ["zsh_completion", "binary", "font"])
+    #expect(allSucceeded)
+    #expect(!FileManager.default.fileExists(atPath: fontFile.path))
+    #expect(!pathExistsForRemoval(binaryLink))
+    #expect(!FileManager.default.fileExists(atPath: completionsDir + "/_foo-tool"))
+    // The app the binary pointed into is not declared by these artifacts.
+    #expect(FileManager.default.fileExists(atPath: appBinary.path))
+}
+
+@Test func runCleanDeletesCache() throws {
+    let home = FileManager.default.temporaryDirectory
+        .appendingPathComponent("spigot-tests-\(UUID().uuidString)")
+    let cacheFile = home.appendingPathComponent(".cache/spigot/dl/x/file.dmg")
+    try FileManager.default.createDirectory(
+        atPath: (cacheFile.path as NSString).deletingLastPathComponent,
+        withIntermediateDirectories: true
+    )
+    try Data("cached".utf8).write(to: cacheFile)
+    defer { try? FileManager.default.removeItem(at: home) }
+
+    let cache = CachePaths(home: home.path)
+    #expect(runClean(cache: cache, spinner: Spinner()))
+    #expect(!FileManager.default.fileExists(atPath: cache.cacheDirectory))
+    // Cleaning an absent cache is still success.
+    #expect(runClean(cache: cache, spinner: Spinner()))
 }
 
 @Test func cachePaths() {
