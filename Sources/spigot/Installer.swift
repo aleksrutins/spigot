@@ -1,3 +1,4 @@
+import CoreText
 import CryptoKit
 import Foundation
 
@@ -480,6 +481,22 @@ func installCommandWrapper(_ plan: CommandWrapperPlan) -> Int32 {
     }
 }
 
+/// Registers a font file with fontd at user scope so it becomes available
+/// (e.g. in Font Book and app font menus) without needing a rescan or a
+/// relaunch. Best effort: failure (already registered, no GUI session,
+/// invalid file) is ignored by callers — the file is still installed in
+/// `~/Library/Fonts`, which fontd rescans eventually.
+@discardableResult
+func registerFont(at path: String) -> Bool {
+    var error: Unmanaged<CFError>?
+    let registered = CTFontManagerRegisterFontsForURL(
+        URL(fileURLWithPath: path) as CFURL,
+        .user,
+        &error
+    )
+    return registered
+}
+
 /// Runs a cask's `installer` script artifact, via sudo when it asks for it.
 func runInstallerScript(_ plan: InstallerScriptPlan) -> Int32 {
     let stdin: ProcessStdin = plan.inputData.map { ProcessStdin.data($0) } ?? .inherit
@@ -716,6 +733,12 @@ func extractAndInstallArtifacts(
             status = plan.action == .link
                 ? installByLinking(source: plan.sourcePath, destination: plan.destinationPath)
                 : installByCopying(source: plan.sourcePath, destination: plan.destinationPath)
+            if kind == "font", status == 0 {
+                // Copying a font into ~/Library/Fonts is not always enough
+                // for fontd/Font Book to pick it up, so register it
+                // explicitly, as Font Book does when it installs a font.
+                registerFont(at: plan.destinationPath)
+            }
         case "command_wrapper":
             guard let plan = commandWrapperPlan(from: artifact, paths: artifactPaths) else {
                 stdoutFragment("\(Format.bold)unknown\(Format.reset)\t\(artifact.jsonString()) ")

@@ -527,6 +527,18 @@ private var testArtifactPaths: ArtifactPaths {
     #expect(!FileManager.default.fileExists(atPath: destination.appendingPathComponent("ofl/skip/Skip.ttf").path))
 }
 
+@Test func registerFontRejectsInvalidFile() throws {
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("spigot-tests-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let notAFont = root.appendingPathComponent("NotAFont.ttf")
+    try Data("this is not a font".utf8).write(to: notAFont)
+    #expect(!registerFont(at: notAFont.path))
+    #expect(!registerFont(at: root.appendingPathComponent("missing.ttf").path))
+}
+
 @Test func cachePaths() {
     let home = FileManager.default.temporaryDirectory
         .appendingPathComponent("spigot-tests-\(UUID().uuidString)").path
