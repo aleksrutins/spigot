@@ -1,7 +1,7 @@
 import CLibArchive
 import Foundation
 
-/// Extracts zip and tar.gz cask downloads in-process via libarchive,
+/// Extracts zip, tar.gz and tar.xz cask downloads in-process via libarchive,
 /// replacing the former `ditto -x -k` / `tar -xzf` subprocesses.
 ///
 /// This is the security boundary for untrusted archives, so it is

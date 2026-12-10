@@ -792,12 +792,12 @@ public func extractAndInstallArtifacts(
         }
 
         switch format {
-        case .zip, .tarGzip:
+        case .zip, .tarGzip, .tarXz:
             extractOut = cache.extractDirectory(for: caskName)
             removePathIfExists(extractOut)
             ensureDirectory(extractOut)
-            // In-process via libarchive (zip seeks natively; tar.gz via
-            // the gzip filter); hardened against path/link escapes.
+            // In-process via libarchive (zip seeks natively; tar.gz/tar.xz
+            // via the gzip/xz filters); hardened against path/link escapes.
             guard ArchiveExtractor.extract(archivePath: downloadOut, to: extractOut) else {
                 throw SpigotError.extractionFailed(fileName)
             }

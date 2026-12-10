@@ -132,6 +132,9 @@ private func decodeJSONValue(_ json: String) throws -> JSONValue {
     #expect(downloadFormat(fileName: "App.zip", fileURL: nil) == .zip)
     #expect(downloadFormat(fileName: "App.tgz", fileURL: nil) == .tarGzip)
     #expect(downloadFormat(fileName: "App.tar.gz", fileURL: nil) == .tarGzip)
+    #expect(downloadFormat(fileName: "App.txz", fileURL: nil) == .tarXz)
+    #expect(downloadFormat(fileName: "App.tar.xz", fileURL: nil) == .tarXz)
+    #expect(downloadFormat(fileName: "App.TAR.XZ", fileURL: nil) == .tarXz)
     #expect(downloadFormat(fileName: "Installer.pkg", fileURL: nil) == .pkg)
     #expect(downloadFormat(fileName: "App.ZIP", fileURL: nil) == .zip)
     #expect(downloadFormat(fileName: "stable", fileURL: nil) == nil)
@@ -152,6 +155,7 @@ private func decodeJSONValue(_ json: String) throws -> JSONValue {
 
     #expect(sniffedFormat([0x50, 0x4B, 0x03, 0x04, 0x00]) == .zip)
     #expect(sniffedFormat([0x1F, 0x8B, 0x08, 0x00]) == .tarGzip)
+    #expect(sniffedFormat([0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00]) == .tarXz) // xz magic
     #expect(sniffedFormat([0x78, 0x61, 0x72, 0x21, 0x00]) == .pkg) // "xar!"
     #expect(sniffedFormat([0x00, 0x01, 0x02, 0x03]) == nil)
 
@@ -160,6 +164,37 @@ private func decodeJSONValue(_ json: String) throws -> JSONValue {
     var dmgBytes = [UInt8](repeating: 0x00, count: 600)
     dmgBytes.replaceSubrange(600 - 512..<(600 - 512 + 4), with: [0x6B, 0x6F, 0x6C, 0x79])
     #expect(sniffedFormat(dmgBytes) == .dmg)
+}
+
+@Test func tarXzDownloadExtractsAndInstalls() throws {
+    guard FileManager.default.isExecutableFile(atPath: "/usr/bin/tar") else { return }
+
+    let home = FileManager.default.temporaryDirectory
+        .appendingPathComponent("spigot-tests-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let cache = CachePaths(home: home.path)
+
+    // Stage a payload and archive it as the .tar.xz download it would be.
+    let stage = home.appendingPathComponent("stage")
+    try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: true)
+    try Data("payload".utf8).write(to: stage.appendingPathComponent("foo-tool"))
+    let urlString = "https://example.com/foo.tar.xz"
+    let downloadOut = cache.downloadFilePath(for: "foo", urlString: urlString)
+    #expect(runProcess("/usr/bin/tar", arguments: ["-cJf", downloadOut, "-C", stage.path, "foo-tool"]) == 0)
+
+    let artifacts: [JSONValue] = [
+        try decodeJSONValue(#"{"binary": ["foo-tool"]}"#),
+    ]
+    let outcomes = try extractAndInstallArtifacts(
+        caskName: "foo",
+        urlString: urlString,
+        artifacts: artifacts,
+        cache: cache
+    )
+    #expect(outcomes == [ArtifactOutcome(kind: "binary", name: "foo-tool", succeeded: true, isExecutable: true)])
+    let installed = cache.spigotPrefix + "/bin/foo-tool"
+    #expect(try String(contentsOfFile: installed, encoding: .utf8) == "payload")
 }
 
 @Test func sha256OfFile() throws {

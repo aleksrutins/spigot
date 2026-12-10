@@ -878,6 +878,7 @@ func downloadFileName(fromURL urlString: String) -> String {
 enum DownloadFormat: Equatable {
     case zip
     case tarGzip
+    case tarXz
     case dmg
     case pkg
 }
@@ -888,7 +889,8 @@ enum DownloadFormat: Equatable {
 /// file name at all (e.g. `.../stable` or `.../download?...`), which the Bash
 /// version rejected outright with "Sorry! I don't understand downloads named
 /// ...". For those, the file's magic bytes are inspected instead: a ZIP, a
-/// gzip stream (tar.gz), an `xar!` package header, or a DMG's `koly` trailer.
+/// gzip stream (tar.gz), an xz stream (tar.xz), an `xar!` package header, or
+/// a DMG's `koly` trailer.
 func downloadFormat(fileName: String, fileURL: URL?) -> DownloadFormat? {
     let lowercased = fileName.lowercased()
     if lowercased.hasSuffix(".zip") {
@@ -896,6 +898,9 @@ func downloadFormat(fileName: String, fileURL: URL?) -> DownloadFormat? {
     }
     if lowercased.hasSuffix(".tgz") || lowercased.hasSuffix(".tar.gz") {
         return .tarGzip
+    }
+    if lowercased.hasSuffix(".txz") || lowercased.hasSuffix(".tar.xz") {
+        return .tarXz
     }
     if lowercased.hasSuffix(".dmg") {
         return .dmg
@@ -907,7 +912,7 @@ func downloadFormat(fileName: String, fileURL: URL?) -> DownloadFormat? {
     guard let fileURL, let data = try? Data(contentsOf: fileURL, options: [.mappedIfSafe]) else {
         return nil
     }
-    let header = [UInt8](data.prefix(4))
+    let header = [UInt8](data.prefix(6))
     if header.count >= 4, header[0] == 0x50, header[1] == 0x4B,
        (header[2] == 0x03 || header[2] == 0x05 || header[2] == 0x07) {
         return .zip // PK\x03\x04, PK\x05\x06 (empty archive), PK\x07\x08
@@ -915,7 +920,11 @@ func downloadFormat(fileName: String, fileURL: URL?) -> DownloadFormat? {
     if header.count >= 2, header[0] == 0x1F, header[1] == 0x8B {
         return .tarGzip
     }
-    if header.count >= 4, header == [0x78, 0x61, 0x72, 0x21] {
+    if header.count >= 6, header[0] == 0xFD, header[1] == 0x37, header[2] == 0x7A,
+       header[3] == 0x58, header[4] == 0x5A, header[5] == 0x00 {
+        return .tarXz // "\xFD7zXZ\x00"
+    }
+    if header.count >= 4, Array(header.prefix(4)) == [0x78, 0x61, 0x72, 0x21] {
         return .pkg // "xar!"
     }
     // A DMG ends with a 512-byte UDIF trailer beginning with "koly".
