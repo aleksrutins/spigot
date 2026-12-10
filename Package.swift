@@ -11,7 +11,12 @@ let package = Package(
     ],
     targets: [
         .target(
+            name: "CLibArchive",
+            linkerSettings: [.linkedLibrary("archive")]
+        ),
+        .target(
             name: "SpigotKit",
+            dependencies: ["CLibArchive"],
             swiftSettings: [.enableUpcomingFeature("ApproachableConcurrency")]
         ),
         .executableTarget(

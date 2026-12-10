@@ -69,12 +69,10 @@ public final class CancellationFlag: @unchecked Sendable {
     }
 }
 
-/// Absolute paths of the macOS system tools used for extraction and
-/// installation. (`ditto` is checked for at startup; the rest ship with
-/// every macOS install, as the Bash version assumed.)
+/// Absolute paths of the privileged system tools installation still
+/// shells out to. Copying/extraction are in-process (copyfile/libarchive);
+/// what remains here needs admin rights or a private framework.
 public enum SystemTool {
-    public static let ditto = "/usr/bin/ditto"
-    public static let tar = "/usr/bin/tar"
     public static let hdiutil = "/usr/bin/hdiutil"
     public static let installer = "/usr/sbin/installer"
     public static let sudo = "/usr/bin/sudo"
@@ -494,7 +492,7 @@ func installByCopying(
     let stage = joinPath(stagingDirectory, pathBaseName(destination) + ".spigot-new")
 
     removePathIfExists(stage)
-    guard runProcess(SystemTool.ditto, arguments: [source, stage]) == 0 else {
+    guard copyPathRecursively(from: source, to: stage) else {
         removePathIfExists(stage)
         return 1
     }
@@ -794,19 +792,13 @@ public func extractAndInstallArtifacts(
         }
 
         switch format {
-        case .zip:
+        case .zip, .tarGzip:
             extractOut = cache.extractDirectory(for: caskName)
             removePathIfExists(extractOut)
             ensureDirectory(extractOut)
-            // `ditto` matches what Archive Utility does and keeps bundles intact.
-            guard runProcess(SystemTool.ditto, arguments: ["-x", "-k", downloadOut, extractOut]) == 0 else {
-                throw SpigotError.extractionFailed(fileName)
-            }
-        case .tarGzip:
-            extractOut = cache.extractDirectory(for: caskName)
-            removePathIfExists(extractOut)
-            ensureDirectory(extractOut)
-            guard runProcess(SystemTool.tar, arguments: ["-C", extractOut, "-xzf", downloadOut]) == 0 else {
+            // In-process via libarchive (zip seeks natively; tar.gz via
+            // the gzip filter); hardened against path/link escapes.
+            guard ArchiveExtractor.extract(archivePath: downloadOut, to: extractOut) else {
                 throw SpigotError.extractionFailed(fileName)
             }
         case .dmg:

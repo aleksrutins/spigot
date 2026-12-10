@@ -10,17 +10,6 @@ enum CLI {
         return 1
         #endif
 
-        // The Bash version also required curl, jq, coreutils' basename and
-        // perl's shasum; the Swift version only needs macOS's own `ditto`
-        // (for copying app bundles and extracting zips).
-        guard FileManager.default.isExecutableFile(atPath: SystemTool.ditto) else {
-            stdoutLine(
-                "Required utility \(Format.boldText("ditto")) not found. "
-                    + "On most systems, it can be installed from the \(Format.boldText("macOS")) package."
-            )
-            return 1
-        }
-
         let programName = arguments.first ?? "spigot"
         let command = arguments.count > 1 ? arguments[1] : ""
         let argument = arguments.count > 2 ? arguments[2] : ""
