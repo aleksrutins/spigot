@@ -84,15 +84,59 @@ struct ArtifactRowView: View {
     let kind: String
     var isExecutable: Bool = false
 
+    /// SF Symbol describing what this artifact installs, replacing the
+    /// generic checkmark that used to lead every row.
+    private static func systemImage(for kind: String) -> String {
+        switch kind {
+        case "app": return "app.badge"
+        case "pkg": return "shippingbox"
+        case "binary", "command_wrapper": return "terminal"
+        case "font": return "textformat"
+        case "suite": return "folder"
+        case "qlplugin": return "magnifyingglass"
+        case "prefpane": return "gearshape"
+        case "screen_saver": return "rectangle.on.rectangle"
+        case "service": return "gearshape.2"
+        case "dictionary": return "book"
+        case "keyboard_layout": return "keyboard"
+        case "input_method": return "character.bubble"
+        case "colorpicker": return "eyedropper.halffull"
+        case "audio_unit_plugin", "vst_plugin", "vst3_plugin": return "waveform"
+        case "manpage": return "doc.text"
+        case "bash_completion", "zsh_completion", "fish_completion",
+             "generate_completions_from_executable": return "list.bullet.rectangle"
+        case "installer": return "wrench.and.screwdriver"
+        case "app_image": return "photo"
+        case "artifact": return "doc"
+        default: return "doc"
+        }
+    }
+
+    private static func iconColor(for kind: String) -> Color {
+        switch kind {
+        case "app": return .spigotGreen
+        case "binary", "command_wrapper": return Color(nsColor: .systemBlue)
+        case "pkg", "installer": return .spigotOrange
+        case "font": return Color(nsColor: .systemPurple)
+        case "audio_unit_plugin", "vst_plugin", "vst3_plugin",
+             "screen_saver", "colorpicker": return Color(nsColor: .systemPink)
+        case "qlplugin": return Color(nsColor: .systemTeal)
+        case "manpage", "dictionary", "bash_completion", "zsh_completion",
+             "fish_completion", "generate_completions_from_executable": return .secondary
+        default: return .secondary
+        }
+    }
+
+
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "checkmark")
-                .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(Color.spigotGreen)
+            Image(systemName: Self.systemImage(for: kind))
+                .font(.system(size: 14))
+                .foregroundStyle(Self.iconColor(for: kind))
                 .frame(width: 20)
             Text(name + (isExecutable ? "*" : ""))
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(kind == "app" ? Color.spigotGreen : (isExecutable ? Color(nsColor: .systemBlue) : .primary))
+                .foregroundStyle(.primary)
             Spacer()
             Text(kind)
                 .font(.system(size: 11, weight: .semibold))
@@ -1202,6 +1246,28 @@ struct ContentView: View {
     }())
     .frame(width: 240)
     .padding()
+}
+
+
+#Preview("Artifact icons") {
+    VStack(spacing: 10) {
+        ArtifactRowView(name: "Firefox.app", kind: "app")
+        ArtifactRowView(name: "Example.pkg", kind: "pkg")
+        ArtifactRowView(name: "firefox", kind: "binary", isExecutable: true)
+        ArtifactRowView(name: "_wrapper", kind: "command_wrapper", isExecutable: true)
+        ArtifactRowView(name: "Inter-Regular.ttf", kind: "font")
+        ArtifactRowView(name: "QuickLookPlugin.qlgenerator", kind: "qlplugin")
+        ArtifactRowView(name: "Example.prefpane", kind: "prefpane")
+        ArtifactRowView(name: "MyScreensaver.saver", kind: "screen_saver")
+        ArtifactRowView(name: "WordNet.dictionary", kind: "dictionary")
+        ArtifactRowView(name: "Example.audioplugin", kind: "audio_unit_plugin")
+        ArtifactRowView(name: "example.1", kind: "manpage")
+        ArtifactRowView(name: "_example", kind: "zsh_completion")
+        ArtifactRowView(name: "installer.sh", kind: "installer")
+        ArtifactRowView(name: "data.bin", kind: "artifact")
+    }
+    .padding(20)
+    .frame(width: 560)
 }
 
 #endif
