@@ -7,18 +7,74 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		002654A4B694D62E6422613C /* TileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C546750DC24653E80063A0F /* TileView.swift */; };
+		0CC54B70DD3195D749C7F3D5 /* RegistryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9307F907A23EE22F4D1AEBB /* RegistryService.swift */; };
+		0E8ADA3F787DD11DD30DE930 /* InstallService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EE4C9B6A0B9D467BB5F0749 /* InstallService.swift */; };
+		11AAC53363CD683AA087816E /* CaskService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B07436D12E59480454181A0 /* CaskService.swift */; };
+		15A4DDBBBA9AA67917E8CCA6 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93B44466A5FCDA23F728D625 /* AppModel.swift */; };
+		161B7E1CE59D6AC792A9BE26 /* ProgressReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 881C067DEBFFC3DED03DA304 /* ProgressReporter.swift */; };
+		1FD4015ADD4962EC38B868B8 /* ErrorFormatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E115FC4058D2A8D149D6E13 /* ErrorFormatting.swift */; };
+		2573CD316D71A41C15375AED /* InstalledDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1627CBC041D2FF0BAE9DABB /* InstalledDetailView.swift */; };
 		3134A8970BFB9AEED73F73ED /* SpigotKit in Frameworks */ = {isa = PBXBuildFile; productRef = 90CBFABCDBFE70A1E68A25E0 /* SpigotKit */; };
+		3247CFEA92C88448EE0EF2A5 /* SectionLabel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6F802460E0BBE16DA03A0DD /* SectionLabel.swift */; };
+		3515D35BD4B92BE6D21B5598 /* ChipView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F084C8E4990C17602BE4E014 /* ChipView.swift */; };
+		38D344D4CD2F681718FB80E9 /* EmptyStateView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 854130491E1C0FCB5B1602F5 /* EmptyStateView.swift */; };
+		3C334CF2BAB73D42173B5445 /* ArtifactRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DAB89E6223D278C39AA03F2 /* ArtifactRowView.swift */; };
+		418E3DD8BA29D7D847D3B7AF /* CaskDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B829492D5F837D518E9581CB /* CaskDetailView.swift */; };
+		483338443FE44E4EEED6363A /* ActivityTask.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59B28F45F09E5F541ECB36AC /* ActivityTask.swift */; };
 		65DA884689D00781EE89A829 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 5E287AEE261581EB1A19D7EE /* Assets.xcassets */; };
+		6CBF6F668A93EFCAD343916E /* SearchColumnView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C7DF0350569582C7B02D7FD /* SearchColumnView.swift */; };
+		75B1B0882C4DCFF8AE6EFB9E /* SidebarSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EEB9F7932505531D839A63F /* SidebarSection.swift */; };
 		7D647005DF8DD83083A0E86E /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4811CAD2F6AD1D78BF2CDE82 /* ContentView.swift */; };
+		82A6C68E83F926A1E275976B /* TasksButtonView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6A41BFD39F3D6D3F4696DE8 /* TasksButtonView.swift */; };
+		88E16778EE55D67B882A6997 /* InstalledColumnView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3114D8013332C9726625774D /* InstalledColumnView.swift */; };
+		8D9CB32611932A31C164EAE9 /* Previews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FEFD43BAAB3DC7C813FD13A /* Previews.swift */; };
+		9B2A2C189F16C9734FF6CFDB /* InstallViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37687DB886847A98EE08AF06 /* InstallViewModel.swift */; };
+		A5780DF06B5E14608FDF1DE1 /* CacheService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DCA2E011DA506438F3FFD00 /* CacheService.swift */; };
+		AE1D647078CBBD2DBD8577EF /* TasksPopoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C025B2E558B5927E1072D98F /* TasksPopoverView.swift */; };
+		B32783E059EEBB84E9907CE9 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3E9C55E59ECC748150ED2F9 /* Theme.swift */; };
+		D5246381442B50163CF01F3B /* TasksViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86E3D9858943863790B55C49 /* TasksViewModel.swift */; };
 		D7B4E28B33DC4647B4FB5AA3 /* SpigotApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C829DF1D889BE0F5CF720B0 /* SpigotApp.swift */; };
+		DA92C742FD9A1D7CFBC4FBCB /* SearchViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 356B7A3D2FC9529F1260AB18 /* SearchViewModel.swift */; };
+		DD31E8556A55AEC2F8C20C00 /* InstalledViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D3E00E9823F89C973AB4603 /* InstalledViewModel.swift */; };
+		F5DE80406F344B61395B4FE1 /* DetailRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54F0DF022DB365C74E7EA406 /* DetailRowView.swift */; };
+		F7DF0A239030EB1A63C276FE /* InstallingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5031DBF3E5559B3A41DDCE3F /* InstallingView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		0C7DF0350569582C7B02D7FD /* SearchColumnView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchColumnView.swift; sourceTree = "<group>"; };
+		0EE4C9B6A0B9D467BB5F0749 /* InstallService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InstallService.swift; sourceTree = "<group>"; };
+		0FEFD43BAAB3DC7C813FD13A /* Previews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Previews.swift; sourceTree = "<group>"; };
+		3114D8013332C9726625774D /* InstalledColumnView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InstalledColumnView.swift; sourceTree = "<group>"; };
+		356B7A3D2FC9529F1260AB18 /* SearchViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchViewModel.swift; sourceTree = "<group>"; };
+		37687DB886847A98EE08AF06 /* InstallViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InstallViewModel.swift; sourceTree = "<group>"; };
 		39685710D0D1AB2094E49CB4 /* SpigotApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SpigotApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		3B07436D12E59480454181A0 /* CaskService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaskService.swift; sourceTree = "<group>"; };
+		3D3E00E9823F89C973AB4603 /* InstalledViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InstalledViewModel.swift; sourceTree = "<group>"; };
+		3E115FC4058D2A8D149D6E13 /* ErrorFormatting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ErrorFormatting.swift; sourceTree = "<group>"; };
 		4811CAD2F6AD1D78BF2CDE82 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		4DAB89E6223D278C39AA03F2 /* ArtifactRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtifactRowView.swift; sourceTree = "<group>"; };
 		4F8BAF488A28B1EA3963FD14 /* spigot */ = {isa = PBXFileReference; lastKnownFileType = folder; name = spigot; path = .; sourceTree = SOURCE_ROOT; };
+		5031DBF3E5559B3A41DDCE3F /* InstallingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InstallingView.swift; sourceTree = "<group>"; };
+		54F0DF022DB365C74E7EA406 /* DetailRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DetailRowView.swift; sourceTree = "<group>"; };
+		59B28F45F09E5F541ECB36AC /* ActivityTask.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityTask.swift; sourceTree = "<group>"; };
+		5C546750DC24653E80063A0F /* TileView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TileView.swift; sourceTree = "<group>"; };
 		5E287AEE261581EB1A19D7EE /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		5EEB9F7932505531D839A63F /* SidebarSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarSection.swift; sourceTree = "<group>"; };
+		854130491E1C0FCB5B1602F5 /* EmptyStateView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmptyStateView.swift; sourceTree = "<group>"; };
+		86E3D9858943863790B55C49 /* TasksViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TasksViewModel.swift; sourceTree = "<group>"; };
+		881C067DEBFFC3DED03DA304 /* ProgressReporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProgressReporter.swift; sourceTree = "<group>"; };
 		8C829DF1D889BE0F5CF720B0 /* SpigotApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpigotApp.swift; sourceTree = "<group>"; };
+		8DCA2E011DA506438F3FFD00 /* CacheService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CacheService.swift; sourceTree = "<group>"; };
+		93B44466A5FCDA23F728D625 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
+		A3E9C55E59ECC748150ED2F9 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		B829492D5F837D518E9581CB /* CaskDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaskDetailView.swift; sourceTree = "<group>"; };
+		C025B2E558B5927E1072D98F /* TasksPopoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TasksPopoverView.swift; sourceTree = "<group>"; };
+		E6F802460E0BBE16DA03A0DD /* SectionLabel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SectionLabel.swift; sourceTree = "<group>"; };
+		E9307F907A23EE22F4D1AEBB /* RegistryService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RegistryService.swift; sourceTree = "<group>"; };
+		F084C8E4990C17602BE4E014 /* ChipView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChipView.swift; sourceTree = "<group>"; };
+		F1627CBC041D2FF0BAE9DABB /* InstalledDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InstalledDetailView.swift; sourceTree = "<group>"; };
+		F6A41BFD39F3D6D3F4696DE8 /* TasksButtonView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TasksButtonView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -46,7 +102,14 @@
 			children = (
 				5E287AEE261581EB1A19D7EE /* Assets.xcassets */,
 				4811CAD2F6AD1D78BF2CDE82 /* ContentView.swift */,
+				0FEFD43BAAB3DC7C813FD13A /* Previews.swift */,
 				8C829DF1D889BE0F5CF720B0 /* SpigotApp.swift */,
+				A3E9C55E59ECC748150ED2F9 /* Theme.swift */,
+				6D536A7BF1B2293602CA8DBE /* Components */,
+				C356A74E05F15E6DA90FA092 /* Models */,
+				97C17D66C7EFD317810B8795 /* Services */,
+				EC0CBB5F0A72A9907C7C0AFD /* ViewModels */,
+				5D1793958DE54FC5E8FE33C4 /* Views */,
 			);
 			name = SpigotApp;
 			path = Sources/SpigotApp;
@@ -58,6 +121,67 @@
 				39685710D0D1AB2094E49CB4 /* SpigotApp.app */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		5D1793958DE54FC5E8FE33C4 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				B829492D5F837D518E9581CB /* CaskDetailView.swift */,
+				3114D8013332C9726625774D /* InstalledColumnView.swift */,
+				F1627CBC041D2FF0BAE9DABB /* InstalledDetailView.swift */,
+				5031DBF3E5559B3A41DDCE3F /* InstallingView.swift */,
+				0C7DF0350569582C7B02D7FD /* SearchColumnView.swift */,
+				F6A41BFD39F3D6D3F4696DE8 /* TasksButtonView.swift */,
+				C025B2E558B5927E1072D98F /* TasksPopoverView.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		6D536A7BF1B2293602CA8DBE /* Components */ = {
+			isa = PBXGroup;
+			children = (
+				4DAB89E6223D278C39AA03F2 /* ArtifactRowView.swift */,
+				F084C8E4990C17602BE4E014 /* ChipView.swift */,
+				54F0DF022DB365C74E7EA406 /* DetailRowView.swift */,
+				854130491E1C0FCB5B1602F5 /* EmptyStateView.swift */,
+				E6F802460E0BBE16DA03A0DD /* SectionLabel.swift */,
+				5C546750DC24653E80063A0F /* TileView.swift */,
+			);
+			path = Components;
+			sourceTree = "<group>";
+		};
+		97C17D66C7EFD317810B8795 /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				8DCA2E011DA506438F3FFD00 /* CacheService.swift */,
+				3B07436D12E59480454181A0 /* CaskService.swift */,
+				3E115FC4058D2A8D149D6E13 /* ErrorFormatting.swift */,
+				0EE4C9B6A0B9D467BB5F0749 /* InstallService.swift */,
+				881C067DEBFFC3DED03DA304 /* ProgressReporter.swift */,
+				E9307F907A23EE22F4D1AEBB /* RegistryService.swift */,
+			);
+			path = Services;
+			sourceTree = "<group>";
+		};
+		C356A74E05F15E6DA90FA092 /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				59B28F45F09E5F541ECB36AC /* ActivityTask.swift */,
+				5EEB9F7932505531D839A63F /* SidebarSection.swift */,
+			);
+			path = Models;
+			sourceTree = "<group>";
+		};
+		EC0CBB5F0A72A9907C7C0AFD /* ViewModels */ = {
+			isa = PBXGroup;
+			children = (
+				93B44466A5FCDA23F728D625 /* AppModel.swift */,
+				3D3E00E9823F89C973AB4603 /* InstalledViewModel.swift */,
+				37687DB886847A98EE08AF06 /* InstallViewModel.swift */,
+				356B7A3D2FC9529F1260AB18 /* SearchViewModel.swift */,
+				86E3D9858943863790B55C49 /* TasksViewModel.swift */,
+			);
+			path = ViewModels;
 			sourceTree = "<group>";
 		};
 		EC325881B93B7747D6E27523 = {
@@ -144,8 +268,36 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				483338443FE44E4EEED6363A /* ActivityTask.swift in Sources */,
+				15A4DDBBBA9AA67917E8CCA6 /* AppModel.swift in Sources */,
+				3C334CF2BAB73D42173B5445 /* ArtifactRowView.swift in Sources */,
+				A5780DF06B5E14608FDF1DE1 /* CacheService.swift in Sources */,
+				418E3DD8BA29D7D847D3B7AF /* CaskDetailView.swift in Sources */,
+				11AAC53363CD683AA087816E /* CaskService.swift in Sources */,
+				3515D35BD4B92BE6D21B5598 /* ChipView.swift in Sources */,
 				7D647005DF8DD83083A0E86E /* ContentView.swift in Sources */,
+				F5DE80406F344B61395B4FE1 /* DetailRowView.swift in Sources */,
+				38D344D4CD2F681718FB80E9 /* EmptyStateView.swift in Sources */,
+				1FD4015ADD4962EC38B868B8 /* ErrorFormatting.swift in Sources */,
+				0E8ADA3F787DD11DD30DE930 /* InstallService.swift in Sources */,
+				9B2A2C189F16C9734FF6CFDB /* InstallViewModel.swift in Sources */,
+				88E16778EE55D67B882A6997 /* InstalledColumnView.swift in Sources */,
+				2573CD316D71A41C15375AED /* InstalledDetailView.swift in Sources */,
+				DD31E8556A55AEC2F8C20C00 /* InstalledViewModel.swift in Sources */,
+				F7DF0A239030EB1A63C276FE /* InstallingView.swift in Sources */,
+				8D9CB32611932A31C164EAE9 /* Previews.swift in Sources */,
+				161B7E1CE59D6AC792A9BE26 /* ProgressReporter.swift in Sources */,
+				0CC54B70DD3195D749C7F3D5 /* RegistryService.swift in Sources */,
+				6CBF6F668A93EFCAD343916E /* SearchColumnView.swift in Sources */,
+				DA92C742FD9A1D7CFBC4FBCB /* SearchViewModel.swift in Sources */,
+				3247CFEA92C88448EE0EF2A5 /* SectionLabel.swift in Sources */,
+				75B1B0882C4DCFF8AE6EFB9E /* SidebarSection.swift in Sources */,
 				D7B4E28B33DC4647B4FB5AA3 /* SpigotApp.swift in Sources */,
+				82A6C68E83F926A1E275976B /* TasksButtonView.swift in Sources */,
+				AE1D647078CBBD2DBD8577EF /* TasksPopoverView.swift in Sources */,
+				D5246381442B50163CF01F3B /* TasksViewModel.swift in Sources */,
+				B32783E059EEBB84E9907CE9 /* Theme.swift in Sources */,
+				002654A4B694D62E6422613C /* TileView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -220,11 +372,9 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "-";
-				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Mac Developer";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
-				"DEVELOPMENT_TEAM[sdk=macosx*]" = 72ZL2MVL6C;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Sources/SpigotApp/Info.plist;
@@ -302,11 +452,9 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "-";
-				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Mac Developer";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
-				"DEVELOPMENT_TEAM[sdk=macosx*]" = 72ZL2MVL6C;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Sources/SpigotApp/Info.plist;
