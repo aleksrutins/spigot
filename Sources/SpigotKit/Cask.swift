@@ -116,6 +116,9 @@ public struct Cask: Decodable, Sendable {
     /// `only_path`, `revision`, ... for Git downloads).
     public var urlSpecs: [String: JSONValue]
     public var artifacts: [JSONValue]
+    /// The API's `container` object, when present (e.g. Steam's
+    /// `{"type": "zip", "nested": "SteamMacBootstrapper.tar.gz"}`).
+    public var container: JSONValue?
 
     public init(
         token: String = "",
@@ -126,7 +129,8 @@ public struct Cask: Decodable, Sendable {
         urlSpecs: [String: JSONValue] = [:],
         artifacts: [JSONValue] = [],
         version: String? = nil,
-        homepage: String? = nil
+        homepage: String? = nil,
+        container: JSONValue? = nil
     ) {
         self.token = token
         self.name = name
@@ -137,10 +141,11 @@ public struct Cask: Decodable, Sendable {
         self.homepage = homepage
         self.urlSpecs = urlSpecs
         self.artifacts = artifacts
+        self.container = container
     }
 
     private enum CodingKeys: String, CodingKey {
-        case token, name, desc, url, sha256, artifacts, version, homepage
+        case token, name, desc, url, sha256, artifacts, version, homepage, container
         case urlSpecs = "url_specs"
     }
 
@@ -155,6 +160,19 @@ public struct Cask: Decodable, Sendable {
         homepage = try container.decodeIfPresent(String.self, forKey: .homepage)
         urlSpecs = try container.decodeIfPresent([String: JSONValue].self, forKey: .urlSpecs) ?? [:]
         artifacts = try container.decodeIfPresent([JSONValue].self, forKey: .artifacts) ?? []
+        self.container = try container.decodeIfPresent(JSONValue.self, forKey: .container)
+    }
+
+    /// Container file names nested inside the download, from the API's
+    /// `container` object (`nested` may be a single name or a list): the
+    /// artifacts live inside them, so they must be extracted/mounted after
+    /// the outer download. Empty for ordinary (unnested) containers.
+    var nestedContainers: [String] {
+        guard let nested = container?.asObject?["nested"] else { return [] }
+        if let single = nested.asString {
+            return single.isEmpty ? [] : [single]
+        }
+        return (nested.asArray ?? []).compactMap(\.asString).filter { !$0.isEmpty }
     }
 
     /// Non-nil when this cask is downloaded from a Git repository rather
@@ -886,11 +904,16 @@ enum DownloadFormat: Equatable {
 /// Determines how to extract a downloaded file, primarily from its file name
 /// extension (case-insensitively; the Bash `case` patterns only matched
 /// lowercase). Several casks publish downloads whose URL has no meaningful
-/// file name at all (e.g. `.../stable` or `.../download?...`), which the Bash
-/// version rejected outright with "Sorry! I don't understand downloads named
-/// ...". For those, the file's magic bytes are inspected instead: a ZIP, a
-/// gzip stream (tar.gz), an xz stream (tar.xz), an `xar!` package header, or
-/// a DMG's `koly` trailer.
+/// file name at all (e.g. `.../stable` or `.../download?...`), or whose name
+/// ends in something other than the archive extension — Steam's is
+/// `appdmg_osx.zip.<sha1>`, hash and all — which the Bash version rejected
+/// outright with "Sorry! I don't understand downloads named ...". Whenever
+/// no supported extension ends the file name, the file's magic bytes are
+/// inspected instead: a ZIP, a gzip stream (tar.gz), an xz stream (tar.xz),
+/// an `xar!` package header, or a DMG's `koly` trailer. A zip's `PK`
+/// signature is also searched for past a leading prefix (Steam prepends 20
+/// bytes before its first local file header), and an end-of-central-directory
+/// record at the end of the file identifies a zip whatever the prefix length.
 func downloadFormat(fileName: String, fileURL: URL?) -> DownloadFormat? {
     let lowercased = fileName.lowercased()
     if lowercased.hasSuffix(".zip") {
@@ -933,6 +956,39 @@ func downloadFormat(fileName: String, fileURL: URL?) -> DownloadFormat? {
         let signature = [UInt8](data[trailerStart..<(trailerStart + 4)])
         if signature == [0x6B, 0x6F, 0x6C, 0x79] { // "koly"
             return .dmg
+        }
+    }
+    // A zip may carry bytes before its first local file header (Steam's
+    // `appdmg_osx.zip.<sha1>` prepends 20), pushing the `PK` signature past
+    // offset zero. Search the first megabyte for a local/empty/spanned
+    // signature. The exact-offset checks above run first, so a gzip, xz,
+    // xar or DMG payload that merely contains these bytes later is not
+    // misclaimed as a zip.
+    let scanCount = min(data.count, 1024 * 1024)
+    if scanCount >= 3 {
+        let scan = [UInt8](data.prefix(scanCount))
+        for offset in 0..<(scanCount - 2)
+        where scan[offset] == 0x50 && scan[offset + 1] == 0x4B
+            && (scan[offset + 2] == 0x03 || scan[offset + 2] == 0x05 || scan[offset + 2] == 0x07) {
+            return .zip // PK\x03\x04, PK\x05\x06 (empty archive), PK\x07\x08
+        }
+    }
+    // Failing that, a well-formed end-of-central-directory record — 22 bytes
+    // plus a comment whose length lands exactly at EOF — near the end of the
+    // file identifies a zip whatever its prefix length (the comment is at
+    // most 64 KiB, bounding the search).
+    if data.count >= 22 {
+        var position = data.count - 22
+        let earliest = max(0, data.count - 22 - 65_535)
+        while position >= earliest {
+            if data[position] == 0x50, data[position + 1] == 0x4B,
+               data[position + 2] == 0x05, data[position + 3] == 0x06 {
+                let commentLength = Int(data[position + 20]) | Int(data[position + 21]) << 8
+                if position + 22 + commentLength == data.count {
+                    return .zip
+                }
+            }
+            position -= 1
         }
     }
     return nil

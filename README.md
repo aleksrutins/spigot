@@ -214,9 +214,13 @@ Intentional deviations from the Bash version, all in cases it mishandled:
 - Artifact kinds beyond `app`/`pkg` are installed (see above) instead of
   being reported as `unknown … not ok`; `$HOMEBREW_PREFIX/Caskroom/...`
   source paths map back onto the extraction directory.
-- Downloads whose URL has no file-name extension (e.g. VS Code's `.../stable`
-  zip or Raycast's `.../download` DMG) are identified by magic bytes
-  (ZIP/gzip/xz/`xar!`/`koly`) instead of being rejected.
+- Downloads whose URL has no supported file-name extension (e.g. VS Code's
+  `.../stable` zip, Raycast's `.../download` DMG, or Steam's
+  `appdmg_osx.zip.<sha1>` — whose zip also prepends 20 bytes before its
+  first local file header) are identified by magic bytes (ZIP/gzip/xz/
+  `xar!`/`koly`) instead of being rejected; a cask's declared `container
+  nested:` archive (Steam's `SteamMacBootstrapper.tar.gz`) is then
+  extracted/mounted and its artifacts installed from there.
 - An invalid `search` query or a failed cask-list fetch exits non-zero; in
   Bash these were masked by the exit status of the `curl | jq | while` pipeline.
 - Install output is a spinner with an integrated `[####------] 42%`

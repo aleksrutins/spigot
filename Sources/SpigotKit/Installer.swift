@@ -753,6 +753,7 @@ public func extractAndInstallArtifacts(
     artifacts: [JSONValue],
     cache: CachePaths,
     gitDownload: GitDownloadInfo? = nil,
+    nestedContainers: [String] = [],
     reporter: (any ProgressReporting)? = nil,
     cancellation: CancellationFlag? = nil
 ) throws -> [ArtifactOutcome] {
@@ -822,6 +823,64 @@ public func extractAndInstallArtifacts(
         case .pkg:
             // The download itself is the installer.
             extractOut = (downloadOut as NSString).deletingLastPathComponent
+        }
+
+        // A declared nested container (Steam's zip wraps a
+        // `SteamMacBootstrapper.tar.gz` holding Steam.app) means the
+        // artifacts live in a container inside the download: extract or
+        // mount it and install from there instead.
+        for nestedName in nestedContainers {
+            let nestedBaseName = pathBaseName(nestedName)
+            let nestedPath = joinPath(extractOut, nestedName)
+            guard FileManager.default.fileExists(atPath: nestedPath),
+                  let nestedFormat = downloadFormat(fileName: nestedBaseName, fileURL: URL(fileURLWithPath: nestedPath))
+            else {
+                throw SpigotError.extractionFailed(nestedBaseName)
+            }
+            switch nestedFormat {
+            case .zip, .tarGzip, .tarXz:
+                // A mounted DMG is read-only, so a nested archive inside
+                // one is extracted to the (writable) extraction directory
+                // and the DMG detached; otherwise extract in place.
+                let destination = mounted ? cache.extractDirectory(for: caskName) : extractOut
+                let previousMount = mounted ? extractOut : nil
+                if mounted {
+                    removePathIfExists(destination)
+                    ensureDirectory(destination)
+                }
+                guard ArchiveExtractor.extract(archivePath: nestedPath, to: destination) else {
+                    throw SpigotError.extractionFailed(nestedBaseName)
+                }
+                if let previousMount {
+                    runProcess(SystemTool.hdiutil, arguments: ["detach", previousMount, "-quiet"])
+                    mounted = false
+                }
+                extractOut = destination
+            case .dmg:
+                if mounted {
+                    runProcess(SystemTool.hdiutil, arguments: ["detach", extractOut, "-quiet"])
+                    mounted = false
+                }
+                let mountPoint = cache.mountDirectory(for: caskName)
+                ensureDirectory(mountPoint)
+                let answers = Data(String(repeating: "y\n", count: 1000).utf8)
+                let status = runProcess(
+                    SystemTool.hdiutil,
+                    arguments: ["attach", "-nobrowse", "-readonly", "-mountpoint", mountPoint, nestedPath],
+                    stdin: .data(answers),
+                    stdoutToNull: true,
+                    stderrToNull: true
+                )
+                guard status == 0 else {
+                    throw SpigotError.mountFailed(nestedBaseName)
+                }
+                extractOut = mountPoint
+                mounted = true
+            case .pkg:
+                // An installer package nested in the download: the pkg
+                // artifact locates it under `extractOut` as-is.
+                break
+            }
         }
     }
 

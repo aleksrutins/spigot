@@ -48,6 +48,7 @@ public func runInstall(
         urlString: urlString,
         artifacts: cask.artifacts,
         cache: cache,
+        nestedContainers: cask.nestedContainers,
         reporter: reporter,
         cancellation: cancellation
     )

@@ -64,7 +64,11 @@ work. Removal walks artifacts in reverse, then applies `uninstall`
 process directives (`quit`, `launchctl`) are intentionally untouched.
 
 Downloads are identified by extension first, then magic bytes (ZIP
-`PK`, gzip `1F 8B`, `xar!`, DMG `koly` trailer) for extensionless URLs.
+`PK`, gzip `1F 8B`, `xar!`, DMG `koly` trailer) whenever no supported
+extension ends the file name — including hash-suffixed names like
+Steam's `appdmg_osx.zip.<sha1>`, whose zip prepends 20 bytes before its
+first local header. A cask's declared `container nested:` archive is
+extracted/mounted next and artifacts are installed from it.
 Git casks (`.git` URL or `using: git`) are shallow/sparse-cloned and
 skip checksum verification.
 

@@ -161,9 +161,14 @@ enum ArchiveExtractor {
             let rc = archive_read_data_block(archive, &buffer, &size, &offset)
             if rc == Int32(SPIGOT_ARCHIVE_EOF.rawValue) { return true }
             if rc == Int32(SPIGOT_ARCHIVE_RETRY.rawValue) { continue }
-            guard rc == Int32(SPIGOT_ARCHIVE_OK.rawValue) || rc == Int32(SPIGOT_ARCHIVE_WARN.rawValue),
-                  let buffer, size > 0
+            guard rc == Int32(SPIGOT_ARCHIVE_OK.rawValue) || rc == Int32(SPIGOT_ARCHIVE_WARN.rawValue)
             else { return false }
+            // The streaming zip reader can deliver a zero-length block at
+            // the end of an entry written with a data descriptor (e.g.
+            // small entries from Info-ZIP/Python); EOF follows on the next
+            // call, so a zero-size block is not a failure.
+            if size == 0 { continue }
+            guard let buffer else { return false }
             let data = Data(bytes: buffer, count: size)
             do { try handle.write(contentsOf: data) } catch { return false }
         }

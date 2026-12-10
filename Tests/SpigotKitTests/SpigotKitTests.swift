@@ -147,10 +147,10 @@ private func decodeJSONValue(_ json: String) throws -> JSONValue {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
 
-    func sniffedFormat(_ bytes: [UInt8]) -> DownloadFormat? {
+    func sniffedFormat(_ bytes: [UInt8], fileName: String = "download") -> DownloadFormat? {
         let file = directory.appendingPathComponent("download")
         try? Data(bytes).write(to: file)
-        return downloadFormat(fileName: "download", fileURL: file)
+        return downloadFormat(fileName: fileName, fileURL: file)
     }
 
     #expect(sniffedFormat([0x50, 0x4B, 0x03, 0x04, 0x00]) == .zip)
@@ -158,6 +158,26 @@ private func decodeJSONValue(_ json: String) throws -> JSONValue {
     #expect(sniffedFormat([0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00]) == .tarXz) // xz magic
     #expect(sniffedFormat([0x78, 0x61, 0x72, 0x21, 0x00]) == .pkg) // "xar!"
     #expect(sniffedFormat([0x00, 0x01, 0x02, 0x03]) == nil)
+
+    // Steam's download is named `appdmg_osx.zip.<sha1>`: the hash suffix
+    // hides the `.zip` extension, so the format must come from the magic
+    // bytes even though the final extension is unsupported. The magic is
+    // authoritative: unknown bytes under such a name are still rejected.
+    let steamFileName = "appdmg_osx.zip.984652b88a9737e3f4e77c656d9ffa67d5042c2c"
+    #expect(sniffedFormat([0x50, 0x4B, 0x03, 0x04, 0x00], fileName: steamFileName) == .zip)
+    #expect(sniffedFormat([0x1F, 0x8B, 0x08, 0x00], fileName: "archive.tar.gz.abcdef") == .tarGzip)
+    #expect(sniffedFormat([0x00, 0x01, 0x02, 0x03], fileName: steamFileName) == nil)
+
+    // Steam's zip also prepends 20 bytes before its first local file
+    // header, so the `PK` signature is not at offset zero.
+    let steamPrefix: [UInt8] = [
+        0x96, 0x34, 0x85, 0xD5, 0x29, 0xD2, 0xBF, 0xFD, 0x89, 0x4F,
+        0x85, 0x32, 0x78, 0x21, 0x0E, 0xB7, 0xEE, 0x7E, 0xE2, 0x78,
+    ]
+    #expect(sniffedFormat(steamPrefix + [0x50, 0x4B, 0x03, 0x04, 0x00], fileName: steamFileName) == .zip)
+    // An empty zip behind such a prefix is recognized by its end-of-
+    // central-directory record (`PK\x05\x06`, zero comment length).
+    #expect(sniffedFormat(steamPrefix + [0x50, 0x4B, 0x05, 0x06] + [UInt8](repeating: 0x00, count: 18), fileName: steamFileName) == .zip)
 
     // A DMG is recognized by the "koly" signature starting its trailing
     // 512-byte UDIF trailer.
@@ -191,6 +211,90 @@ private func decodeJSONValue(_ json: String) throws -> JSONValue {
         urlString: urlString,
         artifacts: artifacts,
         cache: cache
+    )
+    #expect(outcomes == [ArtifactOutcome(kind: "binary", name: "foo-tool", succeeded: true, isExecutable: true)])
+    let installed = cache.spigotPrefix + "/bin/foo-tool"
+    #expect(try String(contentsOfFile: installed, encoding: .utf8) == "payload")
+}
+
+@Test func hashSuffixedPrefixedZipDownloadExtractsAndInstalls() throws {
+    guard FileManager.default.isExecutableFile(atPath: "/usr/bin/zip") else { return }
+
+    let home = FileManager.default.temporaryDirectory
+        .appendingPathComponent("spigot-tests-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let cache = CachePaths(home: home.path)
+
+    // Stage a payload and zip it as Steam's download would arrive: named
+    // `appdmg_osx.zip.<sha1>`, with 20 bytes prepended before the first
+    // local file header.
+    let stage = home.appendingPathComponent("stage")
+    try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: true)
+    try Data("payload".utf8).write(to: stage.appendingPathComponent("foo-tool"))
+    let urlString = "https://example.com/appdmg_osx.zip.984652b88a9737e3f4e77c656d9ffa67d5042c2c"
+    let downloadOut = cache.downloadFilePath(for: "foo", urlString: urlString)
+    #expect(runProcess("/usr/bin/zip", arguments: ["-q", "-j", downloadOut, stage.appendingPathComponent("foo-tool").path]) == 0)
+    let zipBytes = try Data(contentsOf: URL(fileURLWithPath: downloadOut))
+    let prefix = Data([UInt8](repeating: 0xAB, count: 20))
+    try (prefix + zipBytes).write(to: URL(fileURLWithPath: downloadOut))
+
+    let artifacts: [JSONValue] = [
+        try decodeJSONValue(#"{"binary": ["foo-tool"]}"#),
+    ]
+    let outcomes = try extractAndInstallArtifacts(
+        caskName: "foo",
+        urlString: urlString,
+        artifacts: artifacts,
+        cache: cache
+    )
+    #expect(outcomes == [ArtifactOutcome(kind: "binary", name: "foo-tool", succeeded: true, isExecutable: true)])
+    let installed = cache.spigotPrefix + "/bin/foo-tool"
+    #expect(try String(contentsOfFile: installed, encoding: .utf8) == "payload")
+}
+
+@Test func nestedContainersFromContainerObject() throws {
+    let steam = try decodeCask(#"{"token": "steam", "container": {"nested": "SteamMacBootstrapper.tar.gz", "type": "zip"}}"#)
+    #expect(steam.nestedContainers == ["SteamMacBootstrapper.tar.gz"])
+    let list = try decodeCask(#"{"token": "foo", "container": {"nested": ["a.dmg", "b.zip"], "type": "zip"}}"#)
+    #expect(list.nestedContainers == ["a.dmg", "b.zip"])
+    #expect(try decodeCask(#"{"token": "foo"}"#).nestedContainers == [])
+    #expect(try decodeCask(#"{"token": "foo", "container": {"type": "dmg"}}"#).nestedContainers == [])
+}
+
+@Test func nestedContainerDownloadExtractsAndInstalls() throws {
+    guard FileManager.default.isExecutableFile(atPath: "/usr/bin/tar"),
+          FileManager.default.isExecutableFile(atPath: "/usr/bin/zip") else { return }
+
+    let home = FileManager.default.temporaryDirectory
+        .appendingPathComponent("spigot-tests-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let cache = CachePaths(home: home.path)
+
+    // Mirror Steam: a payload tar.gz inside a prefixed, hash-suffixed zip.
+    let stage = home.appendingPathComponent("stage")
+    try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: true)
+    try Data("payload".utf8).write(to: stage.appendingPathComponent("foo-tool"))
+    let innerTar = stage.appendingPathComponent("inner.tar.gz").path
+    #expect(runProcess("/usr/bin/tar", arguments: ["-czf", innerTar, "-C", stage.path, "foo-tool"]) == 0)
+
+    let urlString = "https://example.com/appdmg_osx.zip.984652b88a9737e3f4e77c656d9ffa67d5042c2c"
+    let downloadOut = cache.downloadFilePath(for: "foo", urlString: urlString)
+    #expect(runProcess("/usr/bin/zip", arguments: ["-q", "-j", downloadOut, innerTar]) == 0)
+    let zipBytes = try Data(contentsOf: URL(fileURLWithPath: downloadOut))
+    let prefix = Data([UInt8](repeating: 0xAB, count: 20))
+    try (prefix + zipBytes).write(to: URL(fileURLWithPath: downloadOut))
+
+    let artifacts: [JSONValue] = [
+        try decodeJSONValue(#"{"binary": ["foo-tool"]}"#),
+    ]
+    let outcomes = try extractAndInstallArtifacts(
+        caskName: "foo",
+        urlString: urlString,
+        artifacts: artifacts,
+        cache: cache,
+        nestedContainers: ["inner.tar.gz"]
     )
     #expect(outcomes == [ArtifactOutcome(kind: "binary", name: "foo-tool", succeeded: true, isExecutable: true)])
     let installed = cache.spigotPrefix + "/bin/foo-tool"
