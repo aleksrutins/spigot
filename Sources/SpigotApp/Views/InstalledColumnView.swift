@@ -5,6 +5,7 @@ struct InstalledColumnView: View {
     @ObservedObject var model: InstalledViewModel
     var onCleanCache: () async -> Void
     var isRemoving: (String) -> Bool
+    var isCleaningCache: () -> Bool
     var loadInstalledDetail: (String) async -> Void
     @Binding var pendingRemoval: InstalledCaskRecord?
 
@@ -102,11 +103,19 @@ struct InstalledColumnView: View {
             Button {
                 Task { await onCleanCache() }
             } label: {
-                Image(systemName: "trash")
-                    .foregroundStyle(Color.red)
-                    .frame(width: 30, height: 30)
+                if isCleaningCache() {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(Color.red)
+                        .frame(width: 30, height: 30)
+                } else {
+                    Image(systemName: "trash")
+                        .foregroundStyle(Color.red)
+                        .frame(width: 30, height: 30)
+                }
             }
             .buttonStyle(.borderless)
+            .disabled(isCleaningCache())
             .background(Color(nsColor: .controlBackgroundColor))
             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             .help("Delete the download cache")

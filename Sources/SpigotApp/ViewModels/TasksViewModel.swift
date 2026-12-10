@@ -11,6 +11,9 @@ final class TasksViewModel: ObservableObject {
 
     func update(id: UUID, _ stageText: String, fraction: Double?) {
         guard let index = tasks.firstIndex(where: { $0.id == id }) else { return }
+        // Drop late progress flushes for tasks that already finished:
+        // they would otherwise resurrect the running stage text.
+        guard !isTerminal(tasks[index].status) else { return }
         let trimmed = stageText.trimmingCharacters(in: .whitespacesAndNewlines)
         tasks[index].stageText = trimmed.isEmpty ? tasks[index].stageText : trimmed
         tasks[index].fraction = fraction ?? tasks[index].fraction

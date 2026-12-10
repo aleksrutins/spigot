@@ -74,6 +74,10 @@ final class AppModel: ObservableObject {
         installModel.isRemoving(token)
     }
 
+    func isCleaningCache() -> Bool {
+        installModel.isCleaningCache
+    }
+
     func loadInstalled() {
         installedModel.loadInstalled()
     }
@@ -83,8 +87,7 @@ final class AppModel: ObservableObject {
     }
 
     func cleanCache() async {
-        await CacheService.clean(cache)
-        await refreshCacheSize()
+        await installModel.cleanCache(tasks: tasksModel)
     }
 
     func install(_ cask: Cask) {

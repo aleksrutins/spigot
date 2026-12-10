@@ -84,6 +84,7 @@ struct ContentView: View {
                 model: model.installedModel,
                 onCleanCache: { await model.cleanCache() },
                 isRemoving: { model.isRemoving($0) },
+                isCleaningCache: { model.isCleaningCache() },
                 loadInstalledDetail: { token in
                     await model.installedModel.loadInstalledDetail(token: token, service: model.caskService)
                 },

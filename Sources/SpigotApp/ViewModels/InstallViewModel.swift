@@ -9,6 +9,7 @@ final class InstallViewModel: ObservableObject {
     @Published var downloadFraction: Double?
     @Published var installError: String?
     @Published var removingToken: String?
+    @Published var isCleaningCache = false
     @Published var installQueue: [Cask] = []
 
     var service = CaskService()
@@ -209,6 +210,37 @@ final class InstallViewModel: ObservableObject {
             installError = errorMessage
         }
         activeRemoveTaskID = nil
+    }
+
+    /// Clears the download cache as a task, mirroring `remove`: a card in
+    /// the Tasks popover for the duration, then finished/failed like any
+    /// other task. Deleting the cache directory is a single
+    /// uninterruptible step, so the task is not cancellable.
+    func cleanCache(tasks: TasksViewModel) async {
+        guard !isCleaningCache else { return }
+        isCleaningCache = true
+        defer { isCleaningCache = false }
+
+        let taskID = UUID()
+        tasks.append(ActivityTask(
+            id: taskID, kind: .cleanCache, token: "cache", friendlyName: "Cache",
+            stageText: "Deleting cache", fraction: nil, cancellable: false, status: .running
+        ))
+        let reporter = GUIReporter()
+        let box = WeakInstallBox()
+        box.model = self
+        reporter.onUpdate = { message, _ in
+            Task { @MainActor in
+                box.model?.updateCard(tasks: tasks, id: taskID, ErrorFormatting.taskStageText(from: message), fraction: nil)
+            }
+        }
+        let cleaned = await CacheService.clean(cache, reporter: reporter)
+        await onCacheRefresh?()
+        let errorMessage = cleaned ? nil : "Failed to delete the cache at \(cache.cacheDirectory)."
+        tasks.complete(id: taskID, errorMessage: errorMessage, wasCancelled: false)
+        if let errorMessage {
+            installError = errorMessage
+        }
     }
 }
 

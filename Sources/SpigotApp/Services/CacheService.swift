@@ -23,7 +23,9 @@ enum CacheService {
         }.value
     }
 
-    static func clean(_ cache: CachePaths) async {
-        _ = await Task.detached(priority: .utility) { runClean(cache: cache) }.value
+    /// Deletes the cache (`runClean`'s result: whether the directory is
+    /// gone afterwards), so callers can surface a failure.
+    static func clean(_ cache: CachePaths, reporter: (any SpigotKit.ProgressReporting)? = nil) async -> Bool {
+        await Task.detached(priority: .utility) { runClean(cache: cache, reporter: reporter) }.value
     }
 }

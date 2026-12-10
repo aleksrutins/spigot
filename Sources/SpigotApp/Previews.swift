@@ -20,6 +20,7 @@ import SwiftUI
         model: InstalledViewModel(),
         onCleanCache: {},
         isRemoving: { _ in false },
+        isCleaningCache: { false },
         loadInstalledDetail: { _ in },
         pendingRemoval: .constant(nil)
     )
@@ -31,6 +32,7 @@ import SwiftUI
         model: InstalledViewModel(),
         onCleanCache: {},
         isRemoving: { _ in false },
+        isCleaningCache: { false },
         loadInstalledDetail: { _ in },
         pendingRemoval: .constant(nil)
     )
@@ -175,6 +177,10 @@ import SwiftUI
                     id: UUID(), kind: .remove, token: "stats", friendlyName: "Stats",
                     stageText: "Checksum mismatch", fraction: nil, cancellable: false,
                     status: .failed("Checksum mismatch — the download doesn't match the published SHA-256.")
+                ),
+                ActivityTask(
+                    id: UUID(), kind: .cleanCache, token: "cache", friendlyName: "Cache",
+                    stageText: "Finished", fraction: nil, cancellable: false, status: .finished
                 ),
             ]
             return model

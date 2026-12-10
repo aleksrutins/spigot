@@ -67,11 +67,26 @@ struct TasksPopoverView: View {
 
     private func titleVerb(_ task: ActivityTask) -> String {
         switch task.status {
-        case .queued: task.kind == .install ? "Installing" : "Removing"
-        case .running: task.kind == .install ? "Installing" : "Removing"
-        case .finished: task.kind == .install ? "Installed" : "Removed"
-        case .failed: task.kind == .install ? "Install failed" : "Remove failed"
-        case .cancelled: "Cancelled"
+        case .queued, .running:
+            switch task.kind {
+            case .install: return "Installing"
+            case .remove: return "Removing"
+            case .cleanCache: return "Clearing"
+            }
+        case .finished:
+            switch task.kind {
+            case .install: return "Installed"
+            case .remove: return "Removed"
+            case .cleanCache: return "Cleared"
+            }
+        case .failed:
+            switch task.kind {
+            case .install: return "Install failed"
+            case .remove: return "Remove failed"
+            case .cleanCache: return "Clear failed"
+            }
+        case .cancelled:
+            return "Cancelled"
         }
     }
 

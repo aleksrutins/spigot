@@ -3,6 +3,7 @@ import Foundation
 enum TaskKind: String {
     case install
     case remove
+    case cleanCache
 }
 
 enum TaskStatus: Equatable {
