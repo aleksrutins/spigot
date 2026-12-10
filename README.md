@@ -159,11 +159,22 @@ xcodebuild -project SpigotApp.xcodeproj -scheme SpigotApp -configuration Release
 ```
 
 Signing is ad-hoc (`CODE_SIGN_IDENTITY = "-"`, no team required) and the
-app is intentionally **not sandboxed** — installs shell out to `ditto`,
-`git`, `sudo installer`, and `pkgutil`, which a sandboxed app cannot do.
+app is intentionally **not sandboxed** — installs shell out to `git`,
+`sudo installer`, and `pkgutil`, which a sandboxed app cannot do.
 Hardened runtime is on. The built app lands in DerivedData under
 `Build/Products/<configuration>/SpigotApp.app`; Archive from Xcode (or
 the Release `xcodebuild` above) for distribution.
+
+## Documentation
+
+Full documentation (architecture, CLI/GUI/library guides, reference) is
+built with [Zensical](https://zensical.org) from `docs/`:
+
+```
+pip install zensical
+zensical build    # → site/
+zensical serve    # local preview
+```
 
 ## Building
 
@@ -188,9 +199,10 @@ and cache layout are preserved (install output has been redesigned as a
 spinner plus summary list, see above), but the external tool dependencies
 are gone: where Bash shelled out to `curl`, `jq`,
 coreutils' `basename` and perl's `shasum`, the Swift version uses
-`URLSession`, `JSONDecoder` and CryptoKit. The only remaining subprocesses
-are macOS's own `ditto` (app copies and zip extraction, which preserve
-bundle symlinks and signatures), `tar`, `hdiutil` and `sudo installer`.
+`URLSession`, `JSONDecoder` and CryptoKit. App copies use the public
+`copyfile` API and zip/tar extraction uses libarchive in-process; the
+only remaining subprocesses are `hdiutil` (DMG mounting), `git` (font
+casks), and privileged `sudo installer`/`pkgutil` calls.
 
 Intentional deviations from the Bash version, all in cases it mishandled:
 
