@@ -7,7 +7,7 @@ struct SpigotApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView(model: model)
-                .frame(minWidth: 1180, minHeight: 720)
+                .frame(minWidth: 724, minHeight: 440)
         }
         .defaultSize(width: 1180, height: 720)
         .windowResizability(.contentMinSize)

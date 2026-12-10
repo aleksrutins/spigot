@@ -129,7 +129,10 @@ swift run SpigotApp
 ```
 
 It mirrors the CLI's commands as a three-column window: a sidebar
-(Search / Installed), a cask list, and a detail pane. Search queries the
+(Search / Installed), a cask list, and a detail pane. The list column
+is resizable by dragging the divider next to the detail pane
+(double-click the divider to reset it to its default width); the
+chosen width is remembered across launches. Search queries the
 Homebrew Cask API by token; Install downloads, checksum-verifies, and
 installs with a progress view and step list (Cancel is cooperative — it
 stops between download chunks and artifacts); Installed lists tracked

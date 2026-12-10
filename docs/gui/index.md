@@ -15,7 +15,11 @@ A `NavigationSplitView` with three columns:
 
 1. **Sidebar** — Search / Installed sections, with the **Tasks** button
    pinned to the bottom (see below).
-2. **List column (308pt)** — search results or tracked installs.
+2. **List column** — search results or tracked installs. Drag the divider
+   between the list and detail columns to resize it (200–600pt, with the
+   detail pane kept at least 320pt wide when the window allows; the width
+   is remembered across launches). Double-click the divider to reset it
+   to the default 308pt.
 3. **Detail column** — the selected cask, or the live install view.
 
 ### Search

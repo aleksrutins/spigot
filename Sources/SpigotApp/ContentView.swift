@@ -1,9 +1,45 @@
+import AppKit
 import SpigotKit
 import SwiftUI
+
+/// Widths for the resizable list (middle) column.
+private enum ListLayout {
+    static let defaultWidth: CGFloat = 308
+    static let minWidth: CGFloat = 200
+    static let maxWidth: CGFloat = 600
+    /// Keep the detail pane at least this wide when the window allows it,
+    /// so a wide list can't squeeze it out at small window sizes. The
+    /// stored width is only clamped for display; widening the window
+    /// restores it.
+    static let minDetailWidth: CGFloat = 320
+    /// Width of the draggable divider between the list and detail columns.
+    static let dividerWidth: CGFloat = 10
+
+    /// The maximum list width in a region of the given width, leaving
+    /// at least `minDetailWidth` for the detail pane when possible.
+    static func maximumWidth(availableWidth: CGFloat) -> CGFloat {
+        // A non-finite available width must never propagate into a frame.
+        guard availableWidth.isFinite else { return Self.maxWidth }
+        return min(Self.maxWidth, max(Self.minWidth, availableWidth - Self.minDetailWidth - Self.dividerWidth))
+    }
+
+    /// The list width to use given the width available to the
+    /// list + divider + detail region.
+    static func effectiveWidth(stored: Double, availableWidth: CGFloat) -> CGFloat {
+        let storedWidth = CGFloat(stored)
+        let safeStored = storedWidth.isFinite ? storedWidth : Self.defaultWidth
+        return min(max(safeStored, Self.minWidth), Self.maximumWidth(availableWidth: availableWidth))
+    }
+
+    static func clampedWidth(_ width: CGFloat, availableWidth: CGFloat) -> CGFloat {
+        min(max(width, Self.minWidth), Self.maximumWidth(availableWidth: availableWidth))
+    }
+}
 
 struct ContentView: View {
     @ObservedObject var model: AppModel
     @State private var pendingRemoval: InstalledCaskRecord?
+    @AppStorage("listColumnWidth") private var listColumnWidth: Double = 308
 
     var body: some View {
         NavigationSplitView {
@@ -30,12 +66,23 @@ struct ContentView: View {
                 .background(Color(nsColor: .controlBackgroundColor))
             }
         } detail: {
-            HStack(spacing: 0) {
-                middleColumn
-                    .frame(width: 308)
-                Divider()
-                detailPane
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            GeometryReader { proxy in
+                let availableWidth = proxy.size.width
+                let listWidth = ListLayout.effectiveWidth(
+                    stored: listColumnWidth,
+                    availableWidth: availableWidth
+                )
+                HStack(spacing: 0) {
+                    middleColumn
+                        .frame(width: listWidth)
+                    ListColumnResizeHandle(
+                        currentWidth: listWidth,
+                        availableWidth: availableWidth,
+                        width: $listColumnWidth
+                    )
+                    detailPane
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
         }
         .alert(
@@ -126,6 +173,77 @@ struct ContentView: View {
                     systemImage: "tray",
                     description: Text("Install a cask from Search and it will be tracked here.")
                 )
+            }
+        }
+    }
+}
+
+/// A draggable divider between the list and detail columns. Dragging
+/// updates the persisted `width`; double-clicking restores the default.
+private struct ListColumnResizeHandle: View {
+    /// The width actually on screen (the stored width clamped to the
+    /// available space), so a drag starts from what's displayed even
+    /// when the stored width was clamped by a small window.
+    let currentWidth: CGFloat
+    let availableWidth: CGFloat
+    @Binding var width: Double
+
+    @State private var dragStartWidth: CGFloat?
+    @State private var isHovering = false
+
+    var body: some View {
+        ZStack {
+            Rectangle()
+                .fill(Color(nsColor: .separatorColor))
+            if isHovering || dragStartWidth != nil {
+                Rectangle()
+                    .fill(Color.accentColor)
+            }
+        }
+        .frame(width: 1)
+        .frame(width: ListLayout.dividerWidth)
+        .frame(maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 1)
+                .onChanged { value in
+                    let start = dragStartWidth ?? currentWidth
+                    dragStartWidth = start
+                    width = Double(ListLayout.clampedWidth(
+                        start + value.translation.width,
+                        availableWidth: availableWidth
+                    ))
+                }
+                .onEnded { _ in dragStartWidth = nil }
+        )
+        .onTapGesture(count: 2) {
+            width = Double(ListLayout.defaultWidth)
+        }
+        .onHover { hovering in
+            isHovering = hovering
+            if hovering {
+                NSCursor.resizeLeftRight.push()
+            } else {
+                NSCursor.pop()
+            }
+        }
+        .help("Drag to resize the list. Double-click to reset its width.")
+        .accessibilityLabel("List width")
+        .accessibilityValue("(Int(currentWidth)) points")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment:
+                width = Double(ListLayout.clampedWidth(
+                    currentWidth + 16,
+                    availableWidth: availableWidth
+                ))
+            case .decrement:
+                width = Double(ListLayout.clampedWidth(
+                    currentWidth - 16,
+                    availableWidth: availableWidth
+                ))
+            @unknown default:
+                break
             }
         }
     }
