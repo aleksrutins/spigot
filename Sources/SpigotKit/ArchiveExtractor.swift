@@ -143,7 +143,7 @@ enum ArchiveExtractor {
             return false
         }
         let directory = (linkRelativePath as NSString).deletingLastPathComponent
-        var combined = directory.isEmpty ? target : directory + "/" + target
+        let combined = directory.isEmpty ? target : directory + "/" + target
         return safeRelativePath(combined) != nil || combined == "." 
     }
 
