@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="Spigot app icon">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#343b46"/>
+      <stop offset="0.55" stop-color="#20252d"/>
+      <stop offset="1" stop-color="#11151b"/>
+    </linearGradient>
+    <linearGradient id="steel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.48" stop-color="#dbe5ec"/>
+      <stop offset="1" stop-color="#9fb0bd"/>
+    </linearGradient>
+    <linearGradient id="drop" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8fd4ff"/>
+      <stop offset="1" stop-color="#2497ef"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="10" y="10" width="1004" height="1004" rx="224" fill="url(#bg)"/>
+  <rect x="34" y="34" width="956" height="956" rx="204" fill="none" stroke="#ffffff" stroke-opacity="0.10" stroke-width="3"/>
+
+  <!-- pipe body with a single path so the elbow renders as one bent tube -->
+  <path d="M302 700 V292 H698 V468" fill="none" stroke="#090d12" stroke-width="138" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M302 700 V292 H698 V468" fill="none" stroke="url(#steel)" stroke-width="104" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- pipe highlights -->
+  <g fill="none" stroke="#ffffff" stroke-opacity="0.72" stroke-width="14" stroke-linecap="round">
+    <path d="M330 650 V330 H668 V455"/>
+  </g>
+
+  <!-- bottom flange -->
+  <rect x="194" y="674" width="216" height="92" rx="32" fill="#c7d3dd" stroke="#0b0f14" stroke-width="14"/>
+  <circle cx="238" cy="720" r="13" fill="#667586"/>
+  <circle cx="366" cy="720" r="13" fill="#667586"/>
+
+  <!-- nozzle -->
+  <path d="M632 438 H768 L742 562 H658 Z" fill="url(#steel)" stroke="#0b0f14" stroke-width="14" stroke-linejoin="round"/>
+  <rect x="652" y="548" width="96" height="34" rx="14" fill="#728494" stroke="#0b0f14" stroke-width="12"/>
+  <ellipse cx="700" cy="578" rx="38" ry="10" fill="#26313d"/>
+
+  <!-- valve stem and orange wheel -->
+  <rect x="468" y="178" width="64" height="142" rx="24" fill="#ff5a1f" stroke="#12161c" stroke-width="12"/>
+  <ellipse cx="500" cy="158" rx="178" ry="62" fill="none" stroke="#ff6b35" stroke-width="44"/>
+  <ellipse cx="500" cy="158" rx="178" ry="62" fill="none" stroke="#0d1117" stroke-opacity="0.22" stroke-width="6"/>
+  <g stroke="#ff6b35" stroke-width="28" stroke-linecap="round">
+    <path d="M500 158 L500 104"/>
+    <path d="M500 158 L418 184"/>
+    <path d="M500 158 L582 184"/>
+  </g>
+  <circle cx="500" cy="158" r="34" fill="#ff5a1f" stroke="#12161c" stroke-width="10"/>
+  <circle cx="500" cy="158" r="11" fill="#ffe1d3"/>
+
+  <!-- elbow collar -->
+  <circle cx="302" cy="292" r="68" fill="#718291" stroke="#0b0f14" stroke-width="13"/>
+  <circle cx="302" cy="292" r="34" fill="#aebfca"/>
+
+  <!-- droplet -->
+  <path d="M700 626 C730 681 772 714 772 764 C772 812 740 844 700 844 C660 844 628 812 628 764 C628 714 670 681 700 626 Z" fill="url(#drop)" stroke="#dff4ff" stroke-width="7" stroke-opacity="0.65"/>
+  <ellipse cx="675" cy="756" rx="15" ry="28" fill="#ffffff" opacity="0.55" transform="rotate(-18 675 756)"/>
+</svg>

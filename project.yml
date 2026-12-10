@@ -17,6 +17,7 @@ targets:
       - path: Sources/SpigotApp
         excludes:
           - Info.plist
+          - icon.svg
     dependencies:
       - package: SpigotKit
     settings:
@@ -25,6 +26,7 @@ targets:
         PRODUCT_NAME: SpigotApp
         GENERATE_INFOPLIST_FILE: "NO"
         INFOPLIST_FILE: Sources/SpigotApp/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # Ad-hoc signing (no team needed locally). Unsandboxed on purpose:
         # installs shell out to ditto/git/sudo installer/pkgutil.
         CODE_SIGN_STYLE: Manual

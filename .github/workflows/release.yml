@@ -1,0 +1,73 @@
+name: Release app
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and release SpigotApp
+    runs-on: macos-14
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Select Xcode 16
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build unsigned app
+        env:
+          # The tag is the source of truth for the marketing version.
+          MARKETING_VERSION: ${{ github.ref_name }}
+        run: |
+          xcodebuild \
+            -project SpigotApp.xcodeproj \
+            -scheme SpigotApp \
+            -configuration Release \
+            -derivedDataPath build \
+            MARKETING_VERSION="${MARKETING_VERSION#v}" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Verify bundle
+        run: |
+          APP="build/Build/Products/Release/SpigotApp.app"
+          test -d "$APP"
+          plutil -p "$APP/Contents/Info.plist" | grep -E "CFBundleIdentifier|CFBundleShortVersionString|CFBundleIconName"
+          ls -lh "$APP/Contents/Resources/AppIcon.icns"
+
+      - name: Zip app
+        run: |
+          APP="build/Build/Products/Release/SpigotApp.app"
+          VERSION="${GITHUB_REF_NAME#v}"
+          ditto -c -k --keepParent "$APP" "SpigotApp-$VERSION-macos.zip"
+          ls -lh "SpigotApp-$VERSION-macos.zip"
+          shasum -a 256 "SpigotApp-$VERSION-macos.zip"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: SpigotApp-*.zip
+          draft: false
+          prerelease: "${{ contains(github.ref_name, '-') }}"
+          generate_release_notes: true
+          body: |
+            Unsigned `.app` bundle built from tag ${{ github.ref_name }}.
+
+            > **Gatekeeper:** this build is ad-hoc signed with no Developer ID,
+            > so macOS will block it on first launch. Right-click the app in
+            > Finder and choose **Open** (or run `xattr -dr com.apple.quarantine /Applications/SpigotApp.app`).

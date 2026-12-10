@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		3134A8970BFB9AEED73F73ED /* SpigotKit in Frameworks */ = {isa = PBXBuildFile; productRef = 90CBFABCDBFE70A1E68A25E0 /* SpigotKit */; };
+		65DA884689D00781EE89A829 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 5E287AEE261581EB1A19D7EE /* Assets.xcassets */; };
 		7D647005DF8DD83083A0E86E /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4811CAD2F6AD1D78BF2CDE82 /* ContentView.swift */; };
 		D7B4E28B33DC4647B4FB5AA3 /* SpigotApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C829DF1D889BE0F5CF720B0 /* SpigotApp.swift */; };
 /* End PBXBuildFile section */
@@ -16,6 +17,7 @@
 		39685710D0D1AB2094E49CB4 /* SpigotApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SpigotApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		4811CAD2F6AD1D78BF2CDE82 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		4F8BAF488A28B1EA3963FD14 /* spigot */ = {isa = PBXFileReference; lastKnownFileType = folder; name = spigot; path = .; sourceTree = SOURCE_ROOT; };
+		5E287AEE261581EB1A19D7EE /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		8C829DF1D889BE0F5CF720B0 /* SpigotApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpigotApp.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -42,6 +44,7 @@
 		50D9324FC3B14A4A87EAE3EA /* SpigotApp */ = {
 			isa = PBXGroup;
 			children = (
+				5E287AEE261581EB1A19D7EE /* Assets.xcassets */,
 				4811CAD2F6AD1D78BF2CDE82 /* ContentView.swift */,
 				8C829DF1D889BE0F5CF720B0 /* SpigotApp.swift */,
 			);
@@ -74,6 +77,7 @@
 			buildConfigurationList = E4D42318542FCD6D3D1C524B /* Build configuration list for PBXNativeTarget "SpigotApp" */;
 			buildPhases = (
 				044C75808B997C9FD04562EF /* Sources */,
+				9AD9B285F0CEB8A2BE6AC9DB /* Resources */,
 				94471C5653B64BE4E9022830 /* Frameworks */,
 			);
 			buildRules = (
@@ -123,6 +127,17 @@
 			);
 		};
 /* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		9AD9B285F0CEB8A2BE6AC9DB /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				65DA884689D00781EE89A829 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		044C75808B997C9FD04562EF /* Sources */ = {
@@ -205,9 +220,11 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "-";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Mac Developer";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
+				"DEVELOPMENT_TEAM[sdk=macosx*]" = 72ZL2MVL6C;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Sources/SpigotApp/Info.plist;
@@ -285,9 +302,11 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "-";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Mac Developer";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
+				"DEVELOPMENT_TEAM[sdk=macosx*]" = 72ZL2MVL6C;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Sources/SpigotApp/Info.plist;
