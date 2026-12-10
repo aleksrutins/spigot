@@ -1,0 +1,48 @@
+# XcodeGen spec for the SpigotApp SwiftUI app bundle.
+# Regenerate with: xcodegen generate
+name: SpigotApp
+options:
+  bundleIdPrefix: com.farthergate
+  deploymentTarget:
+    macOS: "14.0"
+packages:
+  SpigotKit:
+    path: .
+targets:
+  SpigotApp:
+    type: application
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: Sources/SpigotApp
+        excludes:
+          - Info.plist
+    dependencies:
+      - package: SpigotKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.farthergate.spigot
+        PRODUCT_NAME: SpigotApp
+        GENERATE_INFOPLIST_FILE: "NO"
+        INFOPLIST_FILE: Sources/SpigotApp/Info.plist
+        # Ad-hoc signing (no team needed locally). Unsandboxed on purpose:
+        # installs shell out to ditto/git/sudo installer/pkgutil.
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        ENABLE_HARDENED_RUNTIME: "YES"
+        MARKETING_VERSION: 1.0.0
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "6.0"
+schemes:
+  SpigotApp:
+    build:
+      targets:
+        SpigotApp: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+    profile:
+      config: Release
+    archive:
+      config: Release

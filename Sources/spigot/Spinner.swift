@@ -1,4 +1,5 @@
 import Foundation
+import SpigotKit
 
 /// Renders one spinner line — a rotating frame, a progress message and,
 /// during downloads, a `[###---] 42%` bar — on standard error while an
@@ -10,7 +11,7 @@ import Foundation
 /// messages, so piped runs produce just the final summary. It can be
 /// paused around subprocesses that need the terminal for themselves
 /// (`sudo` password prompts, `git clone` progress).
-final class Spinner: @unchecked Sendable {
+public final class Spinner: @unchecked Sendable {
     static let frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
 
     private let lock = NSLock()
@@ -21,15 +22,16 @@ final class Spinner: @unchecked Sendable {
     private var finished: DispatchSemaphore?
 
     /// Whether this spinner animates (stderr is a terminal).
-    let isEnabled: Bool
+    public let isEnabled: Bool
 
-    init(message: String = "") {
+
+    public init(message: String = "") {
         self.message = message
         self.isEnabled = isatty(STDERR_FILENO) == 1
     }
 
     /// Starts the animation thread (no-op when disabled or already running).
-    func start() {
+    public func start() {
         guard isEnabled else { return }
 
         lock.lock()
@@ -57,17 +59,17 @@ final class Spinner: @unchecked Sendable {
     }
 
     /// Stops the spinner and erases its line.
-    func stop() {
+    public func stop() {
         stopThread(clearLine: true)
     }
 
     /// Stops the spinner (erasing its line) so a subprocess can use the
     /// terminal; `resume()` restarts it with the current message.
-    func pause() {
+    public func pause() {
         stopThread(clearLine: true)
     }
 
-    func resume() {
+    public func resume() {
         start()
     }
 
@@ -92,13 +94,13 @@ final class Spinner: @unchecked Sendable {
         }
     }
 
-    func setMessage(_ message: String) {
+    public func setMessage(_ message: String) {
         lock.lock()
         self.message = message
         lock.unlock()
     }
 
-    func setProgressText(_ progressText: String?) {
+    public func setProgressText(_ progressText: String?) {
         lock.lock()
         self.progressText = progressText
         lock.unlock()
@@ -107,7 +109,7 @@ final class Spinner: @unchecked Sendable {
     /// Renders the current frame immediately, for state changes that are
     /// worth showing even if the next animation tick would miss them
     /// (e.g. the download bar reaching 100%).
-    func renderNow() {
+    public func renderNow() {
         guard isEnabled, isRunning else { return }
         render()
     }
@@ -151,3 +153,5 @@ func spinnerLine(
     }
     return "\(frame) \(truncated)\(suffix)"
 }
+
+extension Spinner: SpigotKit.ProgressReporting {}

@@ -119,6 +119,52 @@ prefix: **`~/.local/share/spigot`**. For example, a `binary` targeting
 export PATH="$HOME/.local/share/spigot/bin:$PATH"
 ```
 
+## GUI app
+
+`SpigotApp` is a SwiftUI frontend colocated in this package, built over the
+same `SpigotKit` library as the CLI (no shelling out to the CLI):
+
+```
+swift run SpigotApp
+```
+
+It mirrors the CLI's commands as a three-column window: a sidebar
+(Search / Installed), a cask list, and a detail pane. Search queries the
+Homebrew Cask API by token; Install downloads, checksum-verifies, and
+installs with a progress view and step list (Cancel is cooperative — it
+stops between download chunks and artifacts); Installed lists tracked
+casks with a per-cask trash action, a detail pane (artifacts, homepage,
+install date), and — while the cache is non-empty — a banner above the
+list showing the cache size with a trash button that runs `clean`.
+
+### Installed-app tracking
+
+Both frontends record successful installs in a registry at
+`~/.local/share/spigot/installed.json` (inside the Spigot prefix, so
+`clean` keeps it): token, friendly name, description, version, install
+date, and the artifacts that succeeded. `remove` deregisters the token
+on success. The GUI's Installed list is built from this registry, so
+CLI installs show up in the app and vice versa. Installs made before
+tracking existed are not listed until reinstalled.
+
+### Xcode / .app bundle
+
+`SpigotApp.xcodeproj` (generated from `project.yml` with XcodeGen) builds
+the GUI as a proper `SpigotApp.app` (`com.farthergate.spigot`), depending
+on the local `SpigotKit` package product:
+
+```
+open SpigotApp.xcodeproj        # or: xcodegen generate, after editing project.yml
+xcodebuild -project SpigotApp.xcodeproj -scheme SpigotApp -configuration Release build
+```
+
+Signing is ad-hoc (`CODE_SIGN_IDENTITY = "-"`, no team required) and the
+app is intentionally **not sandboxed** — installs shell out to `ditto`,
+`git`, `sudo installer`, and `pkgutil`, which a sandboxed app cannot do.
+Hardened runtime is on. The built app lands in DerivedData under
+`Build/Products/<configuration>/SpigotApp.app`; Archive from Xcode (or
+the Release `xcodebuild` above) for distribution.
+
 ## Building
 
 Requires a Swift toolchain (the package declares `swift-tools-version: 6.4`).

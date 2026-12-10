@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+@testable import SpigotKit
 @testable import spigot
 
 private func decodeCask(_ json: String) throws -> Cask {
@@ -851,7 +852,7 @@ private var testArtifactPaths: ArtifactPaths {
         caskName: "foo",
         artifacts: artifacts,
         cache: cache,
-        spinner: Spinner()
+        reporter: Spinner()
     )
 
     // Reverse declaration order; zap is skipped.
@@ -878,10 +879,10 @@ private var testArtifactPaths: ArtifactPaths {
     defer { try? FileManager.default.removeItem(at: home) }
 
     let cache = CachePaths(home: home.path)
-    #expect(runClean(cache: cache, spinner: Spinner()))
+    #expect(runClean(cache: cache, reporter: Spinner()))
     #expect(!FileManager.default.fileExists(atPath: cache.cacheDirectory))
     // Cleaning an absent cache is still success.
-    #expect(runClean(cache: cache, spinner: Spinner()))
+    #expect(runClean(cache: cache, reporter: Spinner()))
 }
 
 @Test func cachePaths() {

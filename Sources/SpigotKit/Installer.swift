@@ -5,24 +5,24 @@ import Foundation
 /// Paths of the cache directories under `~/.cache/spigot/`, mirroring the
 /// Bash version's `$HOME/.cache/spigot/...` layout. `HOME` is taken from the
 /// environment, as Bash used `$HOME` directly.
-struct CachePaths {
-    var home: String
+public struct CachePaths: Sendable {
+    public var home: String
 
-    static func fromEnvironment() -> CachePaths {
+    public static func fromEnvironment() -> CachePaths {
         let home = ProcessInfo.processInfo.environment["HOME"]
             ?? FileManager.default.homeDirectoryForCurrentUser.path
         return CachePaths(home: home)
     }
 
     /// The cache root, `~/.cache/spigot` — what `spigot clean` deletes.
-    var cacheDirectory: String {
+    public var cacheDirectory: String {
         "\(home)/.cache/spigot"
     }
 
     /// The Spigot prefix under `~/.local/share/spigot`, used in place of
     /// Homebrew's prefix: `$HOMEBREW_PREFIX/bin/herdr-app` in an artifact
     /// target installs to `~/.local/share/spigot/bin/herdr-app`.
-    var spigotPrefix: String {
+    public var spigotPrefix: String {
         "\(home)/.local/share/spigot"
     }
 
@@ -47,17 +47,39 @@ struct CachePaths {
     }
 }
 
+/// A cooperative cancellation flag for long-running installs/removals,
+/// used by the GUI's Cancel button. Checked between download progress
+/// callbacks and between artifacts; a running subprocess is not killed.
+public final class CancellationFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var flag = false
+
+    public init() {}
+
+    public func cancel() {
+        lock.lock()
+        flag = true
+        lock.unlock()
+    }
+
+    public var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return flag
+    }
+}
+
 /// Absolute paths of the macOS system tools used for extraction and
 /// installation. (`ditto` is checked for at startup; the rest ship with
 /// every macOS install, as the Bash version assumed.)
-enum SystemTool {
-    static let ditto = "/usr/bin/ditto"
-    static let tar = "/usr/bin/tar"
-    static let hdiutil = "/usr/bin/hdiutil"
-    static let installer = "/usr/sbin/installer"
-    static let sudo = "/usr/bin/sudo"
-    static let git = "/usr/bin/git"
-    static let pkgutil = "/usr/sbin/pkgutil"
+public enum SystemTool {
+    public static let ditto = "/usr/bin/ditto"
+    public static let tar = "/usr/bin/tar"
+    public static let hdiutil = "/usr/bin/hdiutil"
+    public static let installer = "/usr/sbin/installer"
+    public static let sudo = "/usr/bin/sudo"
+    public static let git = "/usr/bin/git"
+    public static let pkgutil = "/usr/sbin/pkgutil"
 }
 
 @discardableResult
@@ -230,16 +252,25 @@ func downloadProgressBar(totalBytesWritten: Int64, totalBytesExpectedToWrite: In
 func downloadWithProgress(
     from url: URL,
     to destination: URL,
-    onProgress: ((String) -> Void)? = nil
+    onProgress: ((String) -> Void)? = nil,
+    cancellation: CancellationFlag? = nil
 ) async throws -> URLResponse {
     let delegate = DownloadProgressDelegate(destination: destination)
     delegate.onProgress = onProgress
+    delegate.cancellation = cancellation
     let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
-    delegate.session = session
 
+    // The delegate retains the session and the task for the whole
+    // download (see DownloadProgressDelegate). With only weak/local
+    // references the session could be deallocated mid-download, silently
+    // dropping didCompleteWithError and leaving the continuation
+    // (and the caller) suspended forever.
+    delegate.retainSession(session)
     return try await withCheckedThrowingContinuation { continuation in
         delegate.setContinuation(continuation)
-        session.downloadTask(with: url).resume()
+        let task = session.downloadTask(with: url)
+        delegate.retainTask(task)
+        task.resume()
     }
 }
 
@@ -258,8 +289,41 @@ final class DownloadProgressDelegate: NSObject, URLSessionDownloadDelegate, @unc
     /// Called (on the URLSession delegate queue) whenever the rendered
     /// progress text changes.
     var onProgress: ((String) -> Void)?
+    var cancellation: CancellationFlag?
 
-    weak var session: URLSession?
+    // Strong references, set before the task starts and cleared when it
+    // completes. The session's delegate is retained by the session, so
+    // the delegate retaining the session is a deliberate cycle that is
+    // broken in didCompleteWithError via finishTasksAndInvalidate.
+    private var retainedSession: URLSession?
+    private var retainedTask: URLSessionDownloadTask?
+
+    func retainSession(_ session: URLSession) {
+        lock.lock()
+        retainedSession = session
+        lock.unlock()
+    }
+
+    func retainTask(_ task: URLSessionDownloadTask) {
+        lock.lock()
+        retainedTask = task
+        lock.unlock()
+    }
+
+    private func releaseRetentions() {
+        lock.lock()
+        retainedTask = nil
+        retainedSession = nil
+        lock.unlock()
+    }
+
+    /// The live download task, for cancellation. Reads under the lock so
+    /// it is safe to call from the delegate queue while retaining.
+    private var task: URLSessionDownloadTask? {
+        lock.lock()
+        defer { lock.unlock() }
+        return retainedTask
+    }
 
     init(destination: URL) {
         self.destination = destination
@@ -278,6 +342,7 @@ final class DownloadProgressDelegate: NSObject, URLSessionDownloadDelegate, @unc
         totalBytesWritten: Int64,
         totalBytesExpectedToWrite: Int64
     ) {
+        if cancellation?.isCancelled == true { task?.cancel() }
         let text = downloadProgressBar(
             totalBytesWritten: totalBytesWritten,
             totalBytesExpectedToWrite: totalBytesExpectedToWrite
@@ -323,6 +388,7 @@ final class DownloadProgressDelegate: NSObject, URLSessionDownloadDelegate, @unc
         lock.unlock()
 
         session.finishTasksAndInvalidate()
+        releaseRetentions()
 
         guard let continuation else { return }
         if let moveError {
@@ -338,19 +404,20 @@ final class DownloadProgressDelegate: NSObject, URLSessionDownloadDelegate, @unc
 }
 
 /// Downloads a cask file into the cache and verifies its checksum,
-/// reporting progress through `spinner` when one is supplied.
+/// reporting progress through `reporter` when one is supplied.
 /// Returns the path of the downloaded file.
-func downloadCask(
+public func downloadCask(
     caskName: String,
     urlString: String,
     sha256: String?,
     cache: CachePaths,
-    spinner: Spinner? = nil
+    reporter: (any ProgressReporting)? = nil,
+    cancellation: CancellationFlag? = nil
 ) async throws -> String {
     let downloadOut = cache.downloadFilePath(for: caskName, urlString: urlString)
 
-    spinner?.setMessage("Downloading \(urlString)")
-    spinner?.setProgressText(nil)
+    reporter?.setMessage("Downloading \(urlString)")
+    reporter?.setProgressText(nil)
     guard let url = URL(string: urlString) else {
         throw SpigotError.downloadFailed
     }
@@ -359,7 +426,8 @@ func downloadCask(
         let response = try await downloadWithProgress(
             from: url,
             to: URL(fileURLWithPath: downloadOut),
-            onProgress: { spinner?.setProgressText($0) }
+            onProgress: { reporter?.setProgressText($0) },
+            cancellation: cancellation
         )
         guard
             let httpResponse = response as? HTTPURLResponse,
@@ -372,14 +440,15 @@ func downloadCask(
         throw error
     } catch {
         removePathIfExists(downloadOut)
+        if cancellation?.isCancelled == true { throw SpigotError.cancelled }
         throw SpigotError.downloadFailed
     }
 
-    spinner?.setMessage("Checking signature...")
+    reporter?.setMessage("Checking signature...")
     // The download is complete; show the finished bar while the checksum
     // is verified (and render it now so the 100% frame isn't missed).
-    spinner?.setProgressText("[####################] 100%")
-    spinner?.renderNow()
+    reporter?.setProgressText("[####################] 100%")
+    reporter?.renderNow()
 
     // As in the Bash version, the download happens before the checksum is
     // even consulted, so a `no_check` cask is downloaded and then refused.
@@ -414,7 +483,7 @@ func installByCopying(
     source: String,
     destination: String,
     stagingDirectory: String,
-    spinner: Spinner? = nil
+    reporter: (any ProgressReporting)? = nil
 ) -> Int32 {
     let parent = (destination as NSString).deletingLastPathComponent
     if !parent.isEmpty {
@@ -431,9 +500,9 @@ func installByCopying(
     }
     removePathIfExists(destination)
     if FileManager.default.fileExists(atPath: destination) {
-        spinner?.pause()
+        reporter?.pause()
         let rmStatus = runProcess(SystemTool.sudo, arguments: ["rm", "-rf", "--", destination])
-        spinner?.resume()
+        reporter?.resume()
         guard rmStatus == 0, !FileManager.default.fileExists(atPath: destination) else {
             removePathIfExists(stage)
             return 1
@@ -452,9 +521,9 @@ func installApp(
     source: String,
     destination: String,
     stagingDirectory: String,
-    spinner: Spinner? = nil
+    reporter: (any ProgressReporting)? = nil
 ) -> Int32 {
-    installByCopying(source: source, destination: destination, stagingDirectory: stagingDirectory, spinner: spinner)
+    installByCopying(source: source, destination: destination, stagingDirectory: stagingDirectory, reporter: reporter)
 }
 
 /// Removes an existing file or symlink at `path` (never a directory)
@@ -656,50 +725,38 @@ func cloneFromGit(
 
 /// The result of installing one artifact, reported in the summary list
 /// printed once installation completes.
-struct ArtifactOutcome: Equatable {
-    var kind: String
-    var name: String
-    var succeeded: Bool
+public struct ArtifactOutcome: Equatable, Sendable {
+    public var kind: String
+    public var name: String
+    public var succeeded: Bool
     /// Whether the installed artifact is an executable (displayed blue
     /// with a trailing `*`, as in `ls -F` output). Binary and
     /// command-wrapper outcomes are always executables; this flag covers
     /// script installers, whose manual counterparts are not.
-    var isExecutable: Bool = false
+    public var isExecutable: Bool = false
+
+    public init(kind: String, name: String, succeeded: Bool, isExecutable: Bool = false) {
+        self.kind = kind
+        self.name = name
+        self.succeeded = succeeded
+        self.isExecutable = isExecutable
+    }
 }
 
-/// One summary line: a green ✓ on install (or green 🗑️ on removal;
-/// red ✗ on failure either way) followed by the artifact's name in
-/// bold — app artifacts in green, executables in blue with a trailing
-/// `*` — e.g. `✓ Herdr.app` on install, `🗑️ herdr-app*` on removal.
-func formatArtifactOutcome(_ outcome: ArtifactOutcome, removing: Bool = false) -> String {
-    let symbol: String
-    if outcome.succeeded {
-        symbol = removing
-            ? "\(Format.green)🗑️\(Format.reset)"
-            : "\(Format.green)✓\(Format.reset)"
-    } else {
-        symbol = "\(Format.red)✗\(Format.reset)"
-    }
-    let name = styledArtifactName(
-        outcome.name,
-        kind: outcome.kind,
-        isExecutable: outcome.isExecutable,
-        bold: true
-    )
-    return "\(symbol) \(name)"
-}
+
 
 /// Extracts (or for .pkg, locates) a downloaded cask and installs each of its
-/// artifacts, reporting progress through `spinner`. Returns one outcome per
+/// artifacts, reporting progress through `reporter`. Returns one outcome per
 /// installed (or attempted) artifact for the caller to summarize; throws
 /// immediately on extraction/mount/unsupported-download failures.
-func extractAndInstallArtifacts(
+public func extractAndInstallArtifacts(
     caskName: String,
     urlString: String,
     artifacts: [JSONValue],
     cache: CachePaths,
     gitDownload: GitDownloadInfo? = nil,
-    spinner: Spinner? = nil
+    reporter: (any ProgressReporting)? = nil,
+    cancellation: CancellationFlag? = nil
 ) throws -> [ArtifactOutcome] {
     let fileName = downloadFileName(fromURL: urlString)
 
@@ -723,9 +780,9 @@ func extractAndInstallArtifacts(
         )
         // `git clone` draws its own progress on stderr; pause the spinner
         // so the two don't garble each other.
-        spinner?.pause()
+        reporter?.pause()
         let cloneStatus = cloneFromGit(gitDownload, to: cloneDirectory, sparseDirectories: sparseDirectories)
-        spinner?.resume()
+        reporter?.resume()
         guard cloneStatus == 0 else {
             throw SpigotError.extractionFailed(fileName)
         }
@@ -786,6 +843,7 @@ func extractAndInstallArtifacts(
     var outcomes: [ArtifactOutcome] = []
 
     for artifact in artifacts {
+        if cancellation?.isCancelled == true { throw SpigotError.cancelled }
         let kind = artifactKind(artifact)
         if isSilentArtifactKind(kind) {
             continue
@@ -794,9 +852,9 @@ func extractAndInstallArtifacts(
         switch kind {
         case "pkg":
             let packageFile = pkgFile(from: artifact) ?? ""
-            spinner?.setMessage("Installing pkg \(packageFile)")
+            reporter?.setMessage("Installing pkg \(packageFile)")
             // `sudo` needs the terminal for its password prompt.
-            spinner?.pause()
+            reporter?.pause()
             let status = runProcess(
                 SystemTool.sudo,
                 arguments: [
@@ -805,7 +863,7 @@ func extractAndInstallArtifacts(
                 stdin: .nullDevice,
                 stdoutToNull: true
             )
-            spinner?.resume()
+            reporter?.resume()
             outcomes.append(ArtifactOutcome(
                 kind: kind,
                 name: pathBaseName(packageFile),
@@ -816,12 +874,12 @@ func extractAndInstallArtifacts(
                 outcomes.append(ArtifactOutcome(kind: kind, name: appNames(in: [artifact]).first ?? artifact.jsonString(), succeeded: false))
                 break
             }
-            spinner?.setMessage("Installing app \(plan.destinationName)")
+            reporter?.setMessage("Installing app \(plan.destinationName)")
             let status = installApp(
                 source: joinPath(extractOut, plan.source),
                 destination: joinPath("/Applications", plan.destinationName),
                 stagingDirectory: joinPath(cache.cacheDirectory, "staging"),
-                spinner: spinner
+                reporter: reporter
             )
             outcomes.append(ArtifactOutcome(kind: kind, name: plan.destinationName, succeeded: status == 0))
         case "binary", "manpage", "bash_completion", "zsh_completion", "fish_completion",
@@ -833,14 +891,14 @@ func extractAndInstallArtifacts(
                 break
             }
             let artifactName = pathBaseName(plan.destinationPath)
-            spinner?.setMessage("Installing \(kind) \(artifactName)")
+            reporter?.setMessage("Installing \(kind) \(artifactName)")
             let status = plan.action == .link
                 ? installByLinking(source: plan.sourcePath, destination: plan.destinationPath)
                 : installByCopying(
                     source: plan.sourcePath,
                     destination: plan.destinationPath,
                     stagingDirectory: joinPath(cache.cacheDirectory, "staging"),
-                    spinner: spinner
+                    reporter: reporter
                 )
             if kind == "font", status == 0 {
                 // Copying a font into ~/Library/Fonts is not always enough
@@ -854,18 +912,18 @@ func extractAndInstallArtifacts(
                 outcomes.append(ArtifactOutcome(kind: kind, name: artifact.jsonString(), succeeded: false))
                 break
             }
-            spinner?.setMessage("Installing command_wrapper \(plan.name)")
+            reporter?.setMessage("Installing command_wrapper \(plan.name)")
             let status = installCommandWrapper(plan)
             outcomes.append(ArtifactOutcome(kind: kind, name: plan.name, succeeded: status == 0, isExecutable: true))
         case "installer":
             if let plan = installerScriptPlan(from: artifact, paths: artifactPaths) {
                 let installerName = pathBaseName(plan.executablePath)
-                spinner?.setMessage("Installing installer \(installerName)")
+                reporter?.setMessage("Installing installer \(installerName)")
                 // Installer scripts may prompt or print substantial output
                 // of their own; give them the terminal.
-                spinner?.pause()
+                reporter?.pause()
                 let status = runInstallerScript(plan)
-                spinner?.resume()
+                reporter?.resume()
                 outcomes.append(ArtifactOutcome(kind: kind, name: installerName, succeeded: status == 0, isExecutable: true))
             } else {
                 // Manual installers can't be driven automatically.
@@ -875,7 +933,7 @@ func extractAndInstallArtifacts(
         case "generate_completions_from_executable":
             if let commands = generateCompletionsPlan(from: artifact, paths: artifactPaths) {
                 let sourceDisplay = artifact.asObject?[kind]?.asArray?.first?.asString ?? kind
-                spinner?.setMessage("Generating completions for \(sourceDisplay)")
+                reporter?.setMessage("Generating completions for \(sourceDisplay)")
                 let statuses = installCompletions(commands)
                 for (command, status) in zip(commands, statuses) {
                     outcomes.append(ArtifactOutcome(
@@ -899,7 +957,7 @@ func extractAndInstallArtifacts(
 /// symlinks are unlinked, never followed). Missing paths count as
 /// success, so removal is idempotent. Root-owned installs that the
 /// current user cannot delete are retried with `sudo rm -rf`.
-func removeInstalledPath(_ path: String, home: String, spinner: Spinner? = nil) -> Int32 {
+func removeInstalledPath(_ path: String, home: String, reporter: (any ProgressReporting)? = nil) -> Int32 {
     let protectedPaths: Set<String> = ["/", "/Applications", "/Library", home]
     guard path.hasPrefix("/"), !protectedPaths.contains(path) else { return 1 }
     guard pathExistsForRemoval(path) else { return 0 }
@@ -908,9 +966,9 @@ func removeInstalledPath(_ path: String, home: String, spinner: Spinner? = nil) 
         try FileManager.default.removeItem(atPath: path)
         return 0
     } catch {
-        spinner?.pause()
+        reporter?.pause()
         let status = runProcess(SystemTool.sudo, arguments: ["rm", "-rf", "--", path])
-        spinner?.resume()
+        reporter?.resume()
         return status
     }
 }
@@ -956,11 +1014,12 @@ func expandGlobPath(_ rawPath: String, paths: ArtifactPaths) -> [String] {
 /// process directives (`quit`, `launchctl`, ...) are left alone.
 /// Returns one outcome per artifact/directive attempted, for the
 /// caller's summary list.
-func removeDeclaredArtifacts(
+public func removeDeclaredArtifacts(
     caskName: String,
     artifacts: [JSONValue],
     cache: CachePaths,
-    spinner: Spinner? = nil
+    reporter: (any ProgressReporting)? = nil,
+    cancellation: CancellationFlag? = nil
 ) -> [ArtifactOutcome] {
     let paths = ArtifactPaths(
         extractDirectory: cache.extractDirectory(for: caskName),
@@ -973,7 +1032,7 @@ func removeDeclaredArtifacts(
     var outcomes: [ArtifactOutcome] = []
 
     func forgetPkgutilIDs(_ ids: [String]) -> [Bool] {
-        spinner?.pause()
+        reporter?.pause()
         var results: [Bool] = []
         for id in ids {
             forgottenIDs.insert(id)
@@ -981,11 +1040,12 @@ func removeDeclaredArtifacts(
                 runProcess(SystemTool.sudo, arguments: [SystemTool.pkgutil, "--forget", id], stdoutToNull: true) == 0
             )
         }
-        spinner?.resume()
+        reporter?.resume()
         return results
     }
 
     for artifact in artifacts.reversed() {
+        if cancellation?.isCancelled == true { break }
         let kind = artifactKind(artifact)
         if isSilentArtifactKind(kind) {
             continue
@@ -995,7 +1055,7 @@ func removeDeclaredArtifacts(
         case "pkg":
             let packageFile = pkgFile(from: artifact) ?? ""
             let name = pathBaseName(packageFile)
-            spinner?.setMessage("Removing pkg \(name)")
+            reporter?.setMessage("Removing pkg \(name)")
             // A pkg's payload is removed by forgetting its receipts; the
             // identifiers come from the cask's uninstall stanza.
             let results = forgetPkgutilIDs(pkgutilIDs)
@@ -1009,11 +1069,11 @@ func removeDeclaredArtifacts(
                 outcomes.append(ArtifactOutcome(kind: kind, name: appNames(in: [artifact]).first ?? artifact.jsonString(), succeeded: false))
                 break
             }
-            spinner?.setMessage("Removing app \(plan.destinationName)")
+            reporter?.setMessage("Removing app \(plan.destinationName)")
             let status = removeInstalledPath(
                 joinPath("/Applications", plan.destinationName),
                 home: cache.home,
-                spinner: spinner
+                reporter: reporter
             )
             outcomes.append(ArtifactOutcome(kind: kind, name: plan.destinationName, succeeded: status == 0))
         case "binary", "manpage", "bash_completion", "zsh_completion", "fish_completion",
@@ -1025,19 +1085,19 @@ func removeDeclaredArtifacts(
                 break
             }
             let name = pathBaseName(plan.destinationPath)
-            spinner?.setMessage("Removing \(kind) \(name)")
+            reporter?.setMessage("Removing \(kind) \(name)")
             if kind == "font" {
                 unregisterFont(at: plan.destinationPath)
             }
-            let status = removeInstalledPath(plan.destinationPath, home: cache.home, spinner: spinner)
+            let status = removeInstalledPath(plan.destinationPath, home: cache.home, reporter: reporter)
             outcomes.append(ArtifactOutcome(kind: kind, name: name, succeeded: status == 0, isExecutable: kind == "binary"))
         case "command_wrapper":
             guard let plan = commandWrapperPlan(from: artifact, paths: paths) else {
                 outcomes.append(ArtifactOutcome(kind: kind, name: artifact.jsonString(), succeeded: false))
                 break
             }
-            spinner?.setMessage("Removing command_wrapper \(plan.name)")
-            let status = removeInstalledPath(plan.destinationPath, home: cache.home, spinner: spinner)
+            reporter?.setMessage("Removing command_wrapper \(plan.name)")
+            let status = removeInstalledPath(plan.destinationPath, home: cache.home, reporter: reporter)
             outcomes.append(ArtifactOutcome(kind: kind, name: plan.name, succeeded: status == 0, isExecutable: true))
         case "installer":
             // What an installer script/manual install put on disk is not
@@ -1056,16 +1116,16 @@ func removeDeclaredArtifacts(
             }
             for command in commands {
                 let name = pathBaseName(command.destinationPath)
-                spinner?.setMessage("Removing \(kind) \(name)")
-                let status = removeInstalledPath(command.destinationPath, home: cache.home, spinner: spinner)
+                reporter?.setMessage("Removing \(kind) \(name)")
+                let status = removeInstalledPath(command.destinationPath, home: cache.home, reporter: reporter)
                 outcomes.append(ArtifactOutcome(kind: kind, name: name, succeeded: status == 0))
             }
         default:
             if let target = artifact.asObject?["target"]?.asString {
                 let destination = paths.expandPath(target)
                 let name = pathBaseName(destination)
-                spinner?.setMessage("Removing \(kind) \(name)")
-                let status = removeInstalledPath(destination, home: cache.home, spinner: spinner)
+                reporter?.setMessage("Removing \(kind) \(name)")
+                let status = removeInstalledPath(destination, home: cache.home, reporter: reporter)
                 outcomes.append(ArtifactOutcome(kind: kind, name: name, succeeded: status == 0))
             } else {
                 outcomes.append(ArtifactOutcome(kind: kind, name: artifact.jsonString(), succeeded: false))
@@ -1076,7 +1136,7 @@ func removeDeclaredArtifacts(
     // Package receipts the `pkg` handling above didn't already forget.
     let remainingIDs = pkgutilIDs.filter { !forgottenIDs.contains($0) }
     if !remainingIDs.isEmpty {
-        spinner?.setMessage("Forgetting pkgutil receipts")
+        reporter?.setMessage("Forgetting pkgutil receipts")
         for (id, succeeded) in zip(remainingIDs, forgetPkgutilIDs(remainingIDs)) {
             outcomes.append(ArtifactOutcome(kind: "uninstall", name: id, succeeded: succeeded))
         }
@@ -1085,8 +1145,8 @@ func removeDeclaredArtifacts(
     for rawPath in uninstallDirectiveStrings(in: artifacts, key: "delete") {
         for path in expandGlobPath(rawPath, paths: paths) where pathExistsForRemoval(path) {
             let name = pathBaseName(path)
-            spinner?.setMessage("Removing uninstall \(name)")
-            let status = removeInstalledPath(path, home: cache.home, spinner: spinner)
+            reporter?.setMessage("Removing uninstall \(name)")
+            let status = removeInstalledPath(path, home: cache.home, reporter: reporter)
             outcomes.append(ArtifactOutcome(kind: "uninstall", name: name, succeeded: status == 0))
         }
     }
@@ -1094,13 +1154,13 @@ func removeDeclaredArtifacts(
     for rawPath in uninstallDirectiveStrings(in: artifacts, key: "trash") {
         for path in expandGlobPath(rawPath, paths: paths) where pathExistsForRemoval(path) {
             let name = pathBaseName(path)
-            spinner?.setMessage("Removing uninstall \(name)")
+            reporter?.setMessage("Removing uninstall \(name)")
             let status: Int32
             do {
                 try FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil)
                 status = 0
             } catch {
-                status = removeInstalledPath(path, home: cache.home, spinner: spinner)
+                status = removeInstalledPath(path, home: cache.home, reporter: reporter)
             }
             outcomes.append(ArtifactOutcome(kind: "uninstall", name: name, succeeded: status == 0))
         }
@@ -1113,7 +1173,7 @@ func removeDeclaredArtifacts(
 /// artifacts and the Spigot prefix are not cache and are left alone.
 /// Returns whether the cache is gone afterwards.
 @discardableResult
-func runClean(cache: CachePaths, spinner: Spinner? = nil) -> Bool {
-    spinner?.setMessage("Deleting cache...")
+public func runClean(cache: CachePaths, reporter: (any ProgressReporting)? = nil) -> Bool {
+    reporter?.setMessage("Deleting cache...")
     return removePathIfExists(cache.cacheDirectory)
 }

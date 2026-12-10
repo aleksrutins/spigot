@@ -1,31 +1,29 @@
 // swift-tools-version: 6.4
-// The swift-tools-version declares the minimum version of Swift required to build this package.
-
 import PackageDescription
 
 let package = Package(
     name: "spigot",
+    platforms: [.macOS(.v14)],
     products: [
-        .executable(
-            name: "spigot",
-            targets: ["spigot"]
-        ),
+        .library(name: "SpigotKit", targets: ["SpigotKit"]),
+        .executable(name: "spigot", targets: ["spigot"]),
+        .executable(name: "SpigotApp", targets: ["SpigotApp"]),
     ],
     targets: [
-        // Targets are the basic building blocks of a package, defining a module or a test suite.
-        // Targets can depend on other targets in this package and products from dependencies.
+        .target(
+            name: "SpigotKit",
+            swiftSettings: [.enableUpcomingFeature("ApproachableConcurrency")]
+        ),
         .executableTarget(
             name: "spigot",
-            swiftSettings: [
-                .enableUpcomingFeature("ApproachableConcurrency"),
-            ],
+            dependencies: ["SpigotKit"],
+            swiftSettings: [.enableUpcomingFeature("ApproachableConcurrency")]
         ),
-        .testTarget(
-            name: "spigotTests",
-            dependencies: ["spigot"],
-            swiftSettings: [
-                .enableUpcomingFeature("ApproachableConcurrency"),
-            ],
+        .executableTarget(
+            name: "SpigotApp",
+            dependencies: ["SpigotKit"],
+            swiftSettings: [.enableUpcomingFeature("ApproachableConcurrency")]
         ),
+        .testTarget(name: "SpigotKitTests", dependencies: ["SpigotKit", "spigot"]),
     ]
 )

@@ -1,4 +1,5 @@
 import Foundation
+import SpigotKit
 
 enum CLI {
     /// Runs the command described by `arguments` (`argv`, including argv[0])
@@ -54,7 +55,7 @@ enum CLI {
                         name: argument,
                         api: api,
                         cache: cache,
-                        spinner: spinner
+                        reporter: spinner
                     )
                     spinner.stop()
                     for outcome in outcomes {
@@ -82,7 +83,7 @@ enum CLI {
                         name: argument,
                         api: api,
                         cache: cache,
-                        spinner: spinner
+                        reporter: spinner
                     )
                     spinner.stop()
                     for outcome in outcomes {
@@ -101,7 +102,7 @@ enum CLI {
             case "clean":
                 let spinner = Spinner(message: "Deleting cache...")
                 spinner.start()
-                let cleaned = runClean(cache: cache, spinner: spinner)
+                let cleaned = runClean(cache: cache, reporter: spinner)
                 spinner.stop()
                 if cleaned {
                     stdoutLine(formatArtifactOutcome(

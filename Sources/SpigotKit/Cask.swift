@@ -4,7 +4,7 @@ import Foundation
 /// (`{"app": [...]}`, `{"pkg": [...]}`, `{"zap": [...]}`, ...), so they are
 /// decoded generically instead of with a fixed schema — the same information
 /// the Bash version extracted with `jq`.
-enum JSONValue: Decodable, Equatable {
+public enum JSONValue: Decodable, Equatable, Sendable {
     case null
     case bool(Bool)
     case number(Double)
@@ -12,7 +12,7 @@ enum JSONValue: Decodable, Equatable {
     case array([JSONValue])
     case object([String: JSONValue])
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
         if container.decodeNil() {
             self = .null
@@ -34,22 +34,22 @@ enum JSONValue: Decodable, Equatable {
         }
     }
 
-    var asString: String? {
+    public var asString: String? {
         if case .string(let value) = self { return value }
         return nil
     }
 
-    var asBool: Bool? {
+    public var asBool: Bool? {
         if case .bool(let value) = self { return value }
         return nil
     }
 
-    var asArray: [JSONValue]? {
+    public var asArray: [JSONValue]? {
         if case .array(let value) = self { return value }
         return nil
     }
 
-    var asObject: [String: JSONValue]? {
+    public var asObject: [String: JSONValue]? {
         if case .object(let value) = self { return value }
         return nil
     }
@@ -57,7 +57,7 @@ enum JSONValue: Decodable, Equatable {
     /// Compact JSON representation (the equivalent of `jq -c` output for a
     /// single artifact), used when reporting unknown artifacts. Object keys
     /// are emitted in sorted order.
-    func jsonString() -> String {
+    public func jsonString() -> String {
         switch self {
         case .null:
             return "null"
@@ -104,47 +104,55 @@ enum JSONValue: Decodable, Equatable {
 
 /// The fields of a Homebrew Cask this tool needs, from
 /// `https://formulae.brew.sh/api/cask/<token>.json`.
-struct Cask: Decodable {
-    var token: String
-    var name: [String]
-    var desc: String?
-    var url: String?
-    var sha256: String?
+public struct Cask: Decodable, Sendable {
+    public var token: String
+    public var name: [String]
+    public var desc: String?
+    public var url: String?
+    public var sha256: String?
+    public var version: String?
+    public var homepage: String?
     /// Download options from the API's `url_specs` object (`branch`,
     /// `only_path`, `revision`, ... for Git downloads).
-    var urlSpecs: [String: JSONValue]
-    var artifacts: [JSONValue]
+    public var urlSpecs: [String: JSONValue]
+    public var artifacts: [JSONValue]
 
-    init(
+    public init(
         token: String = "",
         name: [String] = [],
         desc: String? = nil,
         url: String? = nil,
         sha256: String? = nil,
         urlSpecs: [String: JSONValue] = [:],
-        artifacts: [JSONValue] = []
+        artifacts: [JSONValue] = [],
+        version: String? = nil,
+        homepage: String? = nil
     ) {
         self.token = token
         self.name = name
         self.desc = desc
         self.url = url
         self.sha256 = sha256
+        self.version = version
+        self.homepage = homepage
         self.urlSpecs = urlSpecs
         self.artifacts = artifacts
     }
 
     private enum CodingKeys: String, CodingKey {
-        case token, name, desc, url, sha256, artifacts
+        case token, name, desc, url, sha256, artifacts, version, homepage
         case urlSpecs = "url_specs"
     }
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         token = try container.decodeIfPresent(String.self, forKey: .token) ?? ""
         name = try container.decodeIfPresent([String].self, forKey: .name) ?? []
         desc = try container.decodeIfPresent(String.self, forKey: .desc)
         url = try container.decodeIfPresent(String.self, forKey: .url)
         sha256 = try container.decodeIfPresent(String.self, forKey: .sha256)
+        version = try container.decodeIfPresent(String.self, forKey: .version)
+        homepage = try container.decodeIfPresent(String.self, forKey: .homepage)
         urlSpecs = try container.decodeIfPresent([String: JSONValue].self, forKey: .urlSpecs) ?? [:]
         artifacts = try container.decodeIfPresent([JSONValue].self, forKey: .artifacts) ?? []
     }
@@ -161,13 +169,13 @@ struct Cask: Decodable {
 /// Google Fonts (`https://github.com/google/fonts.git` with a `branch`
 /// and an `only_path` naming the font's directory in the repo, e.g.
 /// `ofl/literata` for `font-literata`) and publish `sha256: "no_check"`.
-struct GitDownloadInfo: Equatable {
-    var url: String
-    var branch: String?
-    var revision: String?
+public struct GitDownloadInfo: Equatable, Sendable {
+    public var url: String
+    public var branch: String?
+    public var revision: String?
     /// Subdirectory of the repo that acts as the staged download root:
     /// artifact sources are relative to it.
-    var onlyPath: String?
+    public var onlyPath: String?
 }
 
 /// Detects a Git download: either the URL path ends in `.git`, or the
@@ -288,41 +296,18 @@ func artifactKind(_ artifact: JSONValue) -> String {
 /// One entry in `info`'s artifact list: an installed file name, the kind
 /// of artifact it came from, and whether it is an executable (displayed
 /// blue with a trailing `*`, as in `ls -F` output).
-struct ArtifactFileEntry: Equatable {
-    var name: String
-    var kind: String
-    var isExecutable: Bool = false
+public struct ArtifactFileEntry: Equatable, Sendable {
+    public var name: String
+    public var kind: String
+    public var isExecutable: Bool = false
 }
 
 /// Artifact kinds whose installed form is an executable.
-func isExecutableArtifactKind(_ kind: String) -> Bool {
+public func isExecutableArtifactKind(_ kind: String) -> Bool {
     kind == "binary" || kind == "command_wrapper"
 }
 
-/// Styles an artifact name for display: app artifacts in green,
-/// executables in blue with a trailing `*` (as in `ls -F` output), and
-/// everything else uncolored.
-func styledArtifactName(
-    _ name: String,
-    kind: String,
-    isExecutable: Bool = false,
-    bold: Bool
-) -> String {
-    let executable = isExecutable || isExecutableArtifactKind(kind)
-    let displayName = executable ? name + "*" : name
 
-    var prefix = ""
-    if bold {
-        prefix += Format.bold
-    }
-    if kind == "app" {
-        prefix += Format.green
-    } else if executable {
-        prefix += Format.blue
-    }
-    guard !prefix.isEmpty else { return displayName }
-    return prefix + displayName + Format.reset
-}
 
 /// The installed file names of every installable artifact, in artifact
 /// order and de-duplicated — the list shown by `info`. Filenames are the
@@ -330,7 +315,7 @@ func styledArtifactName(
 /// binary's target name in the prefix `bin`, a package's file name, a
 /// font's file name, ...), not their staged source paths. Silent kinds
 /// (`zap`, `uninstall`, pre/postflight steps, ...) are skipped.
-func artifactFileEntries(in artifacts: [JSONValue]) -> [ArtifactFileEntry] {
+public func artifactFileEntries(in artifacts: [JSONValue]) -> [ArtifactFileEntry] {
     var entries: [ArtifactFileEntry] = []
     var seen = Set<String>()
 
@@ -381,7 +366,7 @@ func artifactFileEntries(in artifacts: [JSONValue]) -> [ArtifactFileEntry] {
     return entries
 }
 
-func artifactFileNames(in artifacts: [JSONValue]) -> [String] {
+public func artifactFileNames(in artifacts: [JSONValue]) -> [String] {
     artifactFileEntries(in: artifacts).map(\.name)
 }
 

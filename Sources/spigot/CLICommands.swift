@@ -1,17 +1,80 @@
 import Foundation
+import SpigotKit
 
-/// Renders the `info` output for a cask:
-///
-///     sourcetree - Atlassian SourceTree
-///
-///     Graphical client for Git version control
-///
-///     • Sourcetree.app
-///     • stree
-///
-/// with the token in bold, the description in italics, and one bullet per
-/// installed artifact file name (apps in green, executables in blue with a
-/// trailing `*`, as in `ls -F` output).
+/// Prints an error's message to the stream the Bash version used.
+public func renderError(_ error: SpigotError) {
+    switch error {
+    case .invalidCaskName(let name):
+        stderrLine("Invalid cask name: \(name)")
+    case .caskNotFound(let name):
+        stderrLine("Cask '\(name)' not found.")
+    case .downloadFailed:
+        stdoutLine("\(Format.bold)Download failed.\(Format.reset)")
+    case .noChecksum:
+        stdoutLine("Checking signature... \(Format.bold)not ok\(Format.reset)")
+        stdoutLine("This cask doesn't publish a checksum, so spigot won't install it. Try using Homebrew for this one.")
+    case .checksumMismatch:
+        stdoutLine("Checking signature... \(Format.bold)not ok\(Format.reset)")
+    case .extractionFailed(let fileName):
+        stdoutLine(Format.boldText("Failed to extract \(fileName)."))
+    case .mountFailed(let fileName):
+        stdoutLine(Format.boldText("Failed to mount \(fileName)."))
+    case .unsupportedDownload(let fileName):
+        stdoutLine(Format.boldText("Sorry! I don't understand downloads named '\(fileName)'. Try using Homebrew for this one."))
+    case .failure(let message):
+        stderrLine(message)
+    case .cancelled:
+        stdoutLine("Cancelled.")
+    }
+}
+
+/// Styles an artifact name for display: app artifacts in green,
+/// executables in blue with a trailing `*` (as in `ls -F` output), and
+/// everything else uncolored.
+func styledArtifactName(
+    _ name: String,
+    kind: String,
+    isExecutable: Bool = false,
+    bold: Bool
+) -> String {
+    let executable = isExecutable || isExecutableArtifactKind(kind)
+    let displayName = executable ? name + "*" : name
+
+    var prefix = ""
+    if bold {
+        prefix += Format.bold
+    }
+    if kind == "app" {
+        prefix += Format.green
+    } else if executable {
+        prefix += Format.blue
+    }
+    guard !prefix.isEmpty else { return displayName }
+    return prefix + displayName + Format.reset
+}
+
+/// One summary line: a green ✓ on install (or green 🗑️ on removal;
+/// red ✗ on failure either way) followed by the artifact's name in
+/// bold — app artifacts in green, executables in blue with a trailing
+/// `*` — e.g. `✓ Herdr.app` on install, `🗑️ herdr-app*` on removal.
+public func formatArtifactOutcome(_ outcome: ArtifactOutcome, removing: Bool = false) -> String {
+    let symbol: String
+    if outcome.succeeded {
+        symbol = removing
+            ? "\(Format.green)🗑️\(Format.reset)"
+            : "\(Format.green)✓\(Format.reset)"
+    } else {
+        symbol = "\(Format.red)✗\(Format.reset)"
+    }
+    let name = styledArtifactName(
+        outcome.name,
+        kind: outcome.kind,
+        isExecutable: outcome.isExecutable,
+        bold: true
+    )
+    return "\(symbol) \(name)"
+}
+
 func formatInfo(displayName: String, cask: Cask) -> String {
     var header = Format.boldText(displayName)
     if !cask.name.isEmpty {
@@ -39,6 +102,7 @@ func formatInfo(displayName: String, cask: Cask) -> String {
 /// longest *matched* token (known from the list before any rows),
 /// the name column is capped, and the description column takes
 /// whatever terminal width remains.
+
 struct SearchTableWidths: Equatable {
     var token: Int
     var name: Int
@@ -116,69 +180,6 @@ func formatSearchTable(
 func runInfo(name: String, api: BrewAPI) async throws {
     let cask = try await api.fetchCask(name)
     stdoutWrite(formatInfo(displayName: name, cask: cask))
-}
-
-func runInstall(
-    name: String,
-    api: BrewAPI,
-    cache: CachePaths,
-    spinner: Spinner
-) async throws -> [ArtifactOutcome] {
-    let cask = try await api.fetchCask(name)
-
-    spinner.setMessage("Installing \(cask.name.first ?? cask.token)")
-
-    let urlString = cask.url ?? ""
-
-    // Git downloads (e.g. the Google Fonts casks) are cloned, not fetched
-    // as a file: there is no checksum to verify — every Git cask in the
-    // tap publishes `no_check` — and, once cloned, the extraction step
-    // installs the artifacts straight from the clone.
-    if let gitDownload = cask.gitDownload {
-        spinner.setMessage("Extracting")
-        return try extractAndInstallArtifacts(
-            caskName: name,
-            urlString: urlString,
-            artifacts: cask.artifacts,
-            cache: cache,
-            gitDownload: gitDownload,
-            spinner: spinner
-        )
-    }
-
-    _ = try await downloadCask(
-        caskName: name,
-        urlString: urlString,
-        sha256: cask.sha256,
-        cache: cache,
-        spinner: spinner
-    )
-
-    spinner.setMessage("Extracting")
-    spinner.setProgressText(nil)
-    return try extractAndInstallArtifacts(
-        caskName: name,
-        urlString: urlString,
-        artifacts: cask.artifacts,
-        cache: cache,
-        spinner: spinner
-    )
-}
-
-func runRemove(
-    name: String,
-    api: BrewAPI,
-    cache: CachePaths,
-    spinner: Spinner
-) async throws -> [ArtifactOutcome] {
-    let cask = try await api.fetchCask(name)
-    spinner.setMessage("Removing \(cask.name.first ?? cask.token)")
-    return removeDeclaredArtifacts(
-        caskName: name,
-        artifacts: cask.artifacts,
-        cache: cache,
-        spinner: spinner
-    )
 }
 
 func runSearch(query: String, api: BrewAPI) async throws {
