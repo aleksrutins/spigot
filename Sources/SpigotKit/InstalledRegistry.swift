@@ -99,6 +99,18 @@ public enum InstalledStore {
         save(records, cache: cache)
     }
 
+    /// The tokens of all recorded casks, for membership checks such as
+    /// marking installed rows in search/info output. Load the set
+    /// once and test against it, rather than calling isInstalled per row.
+    public static func installedTokens(cache: CachePaths) -> Set<String> {
+        Set(load(cache: cache).map { $0.token })
+    }
+
+    /// Whether a cask is recorded as installed.
+    public static func isInstalled(token: String, cache: CachePaths) -> Bool {
+        load(cache: cache).contains { $0.token == token }
+    }
+
     /// Removes a cask's entry (after a successful removal).
     public static func deregister(token: String, cache: CachePaths) {
         var records = load(cache: cache)

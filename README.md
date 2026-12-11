@@ -13,12 +13,14 @@ Commands:
 install <package>    Install a package.
 info <package>       View info about a package.
 search <query>       Search for packages by token.
+installed            List installed packages.
 remove <package>     Remove a package.
 clean                Delete the cache.
 ```
 
 (`i`, `in` and `s` work as short aliases for the first three commands;
-`remove` also answers to `rm` and `uninstall`.)
+`remove` also answers to `rm` and `uninstall`, and `installed` to
+`list` and `ls`.)
 
 For example:
 
@@ -26,6 +28,7 @@ For example:
 spigot search aldente
 spigot info firefox
 spigot install stats
+spigot installed
 ```
 
 While installing (in a terminal), a single spinner line on stderr shows
@@ -48,7 +51,8 @@ is drawn and only the summary list (and any error) is printed.
 
 `spigot info <package>` prints the bold token and name, the italic
 description, and a bulleted list of the artifact file names it would
-install (same coloring):
+install (same coloring); when the package is installed, a green
+`✓ installed` follows the name:
 
 ```
 sourcetree - Atlassian SourceTree
@@ -63,7 +67,14 @@ Graphical client for Git version control
 `name` and `description` columns, sized to the terminal width. Rows are
 streamed (header first, then one row per match as it's processed) from a
 single cask-list request, whose entries already carry the name and
-description — no per-match fetches.
+description — no per-match fetches. Packages recorded as installed
+carry a green `✓` after their token.
+
+`spigot installed` (aliases `list`, `ls`) prints the packages recorded
+in the installed-cask registry as a `token` / `name` / `version` /
+`description` table (sorted by token), read from
+`~/.local/share/spigot/installed.json` alone — no network fetch, so it
+works offline. With nothing installed it prints nothing.
 
 `spigot remove <package>` (aliases `rm`, `uninstall`) walks the cask's
 declared artifacts in reverse order and removes what they installed —
@@ -205,7 +216,14 @@ coreutils' `basename` and perl's `shasum`, the Swift version uses
 `URLSession`, `JSONDecoder` and CryptoKit. App copies use the public
 `copyfile` API and zip/tar extraction uses libarchive in-process; the
 only remaining subprocesses are `hdiutil` (DMG mounting), `git` (font
-casks), and privileged `sudo installer`/`pkgutil` calls.
+casks), and privileged `sudo installer`/`pkgutil` calls. Privileged
+commands never prompt through sudo itself (a `Process` child sits in a
+background process group, so its terminal reads are stopped outright,
+and the GUI app has no terminal at all): spigot validates credentials
+first — reading the password from `/dev/tty` in the CLI, or from a
+graphical hidden-answer dialog when there is no controlling terminal,
+or via a configured `SUDO_ASKPASS` helper — then runs each command
+with `sudo -n` against sudo's credential cache.
 
 Intentional deviations from the Bash version, all in cases it mishandled:
 

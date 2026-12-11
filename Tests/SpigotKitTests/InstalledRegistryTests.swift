@@ -65,3 +65,24 @@ private func tempCache() -> CachePaths {
     InstalledStore.deregister(token: "stats", cache: cache)
     #expect(InstalledStore.load(cache: cache).isEmpty)
 }
+
+@Test func installedStoreTokenMembership() {
+    let cache = tempCache()
+    defer { try? FileManager.default.removeItem(atPath: cache.home) }
+    #expect(InstalledStore.installedTokens(cache: cache).isEmpty)
+    #expect(!InstalledStore.isInstalled(token: "firefox", cache: cache))
+
+    let firefox = Cask(token: "firefox", name: ["Firefox"])
+    InstalledStore.recordInstalled(
+        token: "firefox", cask: firefox,
+        outcomes: [ArtifactOutcome(kind: "app", name: "Firefox.app", succeeded: true)],
+        cache: cache
+    )
+    #expect(InstalledStore.installedTokens(cache: cache) == ["firefox"])
+    #expect(InstalledStore.isInstalled(token: "firefox", cache: cache))
+    #expect(!InstalledStore.isInstalled(token: "stats", cache: cache))
+
+    InstalledStore.deregister(token: "firefox", cache: cache)
+    #expect(InstalledStore.installedTokens(cache: cache).isEmpty)
+    #expect(!InstalledStore.isInstalled(token: "firefox", cache: cache))
+}

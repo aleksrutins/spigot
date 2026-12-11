@@ -70,6 +70,9 @@ Persists `InstalledCaskRecord`s (token, names, desc, version,
 `installedAt`, successful artifacts) to
 `~/.local/share/spigot/installed.json`, atomically. Load is forgiving
 (missing/corrupt ⇒ empty); save failures never fail an install.
+`installedTokens(cache:)` / `isInstalled(token:cache:)` answer
+membership checks — the CLI loads the token set once to mark installed
+rows in `search` and `info`.
 
 ### Errors — `SpigotError`
 
@@ -113,6 +116,15 @@ flowchart LR
    first); fonts registered with fontd; wrappers/completions/scripts
    materialised as declared.
 5. **Record** successful artifacts in the registry.
+
+Privileged steps go through one helper (`runPrivileged`): it makes
+sure sudo's credential cache is valid — prompting on `/dev/tty` when
+the process has a controlling terminal, otherwise with a graphical
+`osascript` hidden-answer dialog (and honouring `SUDO_ASKPASS` when
+set) — and then runs the command with `sudo -n`. Sudo therefore never
+tries to read a password from a background-process-group child (which
+the kernel stops with SIGTTIN, hanging the install) or from a GUI
+process that has no terminal to prompt on.
 
 Removal mirrors this in reverse: artifacts in reverse order, then the
 `uninstall` stanza (`pkgutil --forget`, `delete`/`trash` with glob and

@@ -14,7 +14,7 @@ Spigot ships as three pieces sharing one engine:
 
 | Piece | What it is | Start here |
 |---|---|---|
-| **CLI** (`spigot`) | Terminal commands: `install`, `info`, `search`, `remove`, `clean` | [CLI guide](cli/index.md) |
+| **CLI** (`spigot`) | Terminal commands: `install`, `info`, `search`, `installed`, `remove`, `clean` | [CLI guide](cli/index.md) |
 | **GUI app** (`SpigotApp`) | Native SwiftUI window: search, install queue, tracked installs | [GUI guide](gui/index.md) |
 | **Library** (`SpigotKit`) | The shared engine both frontends are built on | [Library guide](library/index.md) |
 

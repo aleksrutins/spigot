@@ -75,10 +75,13 @@ public func formatArtifactOutcome(_ outcome: ArtifactOutcome, removing: Bool = f
     return "\(symbol) \(name)"
 }
 
-func formatInfo(displayName: String, cask: Cask) -> String {
+func formatInfo(displayName: String, cask: Cask, isInstalled: Bool = false) -> String {
     var header = Format.boldText(displayName)
     if !cask.name.isEmpty {
         header += " - \(cask.name.joined(separator: ", "))"
+    }
+    if isInstalled {
+        header += " \(Format.green)✓ installed\(Format.reset)"
     }
 
     var lines = [header]
@@ -123,11 +126,20 @@ private func searchTableRow(
     name: String,
     description: String,
     widths: SearchTableWidths,
-    boldToken: Bool = true
+    boldToken: Bool = true,
+    isInstalled: Bool = false
 ) -> String {
-    let visibleToken = truncatedToWidth(token, width: widths.token)
+    // Installed rows carry a green check after the token (the same mark
+    // the GUI puts on an installed search row); it counts towards the
+    // token column's width.
+    let marker = isInstalled ? " \(Format.green)✓\(Format.reset)" : ""
+    let markerWidth = isInstalled ? 2 : 0
+    let visibleToken = truncatedToWidth(token, width: max(0, widths.token - markerWidth))
     let tokenText = boldToken ? Format.boldText(visibleToken) : visibleToken
-    let tokenCell = tokenText + String(repeating: " ", count: widths.token - visibleToken.count)
+    let tokenCell = tokenText + marker + String(
+        repeating: " ",
+        count: max(0, widths.token - visibleToken.count - markerWidth)
+    )
     let nameCell = paddedToWidth(truncatedToWidth(name, width: widths.name), width: widths.name)
     let descriptionCell = truncatedToWidth(description, width: widths.description)
     return "\(tokenCell)  \(nameCell)  \(descriptionCell)"
@@ -144,45 +156,132 @@ func formatSearchHeader(_ widths: SearchTableWidths) -> String {
     return header + "\n" + separator + "\n"
 }
 
-/// One search result row (with a trailing newline).
+/// One search result row (with a trailing newline). Installed rows are
+/// marked with a green check after the token.
 func formatSearchRow(
     token: String,
     name: [String],
     description: String?,
-    widths: SearchTableWidths
+    widths: SearchTableWidths,
+    isInstalled: Bool = false
 ) -> String {
     searchTableRow(
         token: token,
         name: name.joined(separator: ", "),
         description: description ?? "",
-        widths: widths
+        widths: widths,
+        isInstalled: isInstalled
     ) + "\n"
 }
 
 /// Renders a complete search table (header plus all rows). `runSearch`
 /// streams the same header/rows incrementally instead of building this.
+/// Tokens in installedTokens get a green check after them.
 func formatSearchTable(
     results: [(token: String, cask: Cask)],
-    terminalWidth: Int
+    terminalWidth: Int,
+    installedTokens: Set<String> = []
 ) -> String {
     guard !results.isEmpty else { return "" }
 
     let widths = searchTableWidths(
-        maxTokenWidth: results.map { $0.token.count }.max() ?? 0,
+        maxTokenWidth: results.map {
+            $0.token.count + (installedTokens.contains($0.token) ? 2 : 0)
+        }.max() ?? 0,
         terminalWidth: terminalWidth
     )
     return formatSearchHeader(widths)
         + results.map {
-            formatSearchRow(token: $0.token, name: $0.cask.name, description: $0.cask.desc, widths: widths)
+            formatSearchRow(
+                token: $0.token,
+                name: $0.cask.name,
+                description: $0.cask.desc,
+                widths: widths,
+                isInstalled: installedTokens.contains($0.token)
+            )
         }.joined()
 }
 
-func runInfo(name: String, api: BrewAPI) async throws {
-    let cask = try await api.fetchCask(name)
-    stdoutWrite(formatInfo(displayName: name, cask: cask))
+/// Column widths for the installed-packages table. Like the search
+/// table, widths are fixed up front: the token column fits the longest
+/// token, the version column is capped, the name column is capped, and
+/// the description column takes whatever terminal width remains.
+struct InstalledTableWidths: Equatable {
+    var token: Int
+    var name: Int
+    var version: Int
+    var description: Int
 }
 
-func runSearch(query: String, api: BrewAPI) async throws {
+func installedTableWidths(records: [InstalledCaskRecord], terminalWidth: Int) -> InstalledTableWidths {
+    let tokenWidth = max("token".count, records.map { $0.token.count }.max() ?? 0)
+    let versionWidth = min(16, max("version".count, records.map { $0.version?.count ?? 0 }.max() ?? 0))
+    // Keep at least 11 columns for the description header where possible
+    // by shrinking the (capped-at-24) name column on narrow terminals.
+    // 6 columns of two-space gaps separate the four columns.
+    let nameWidth = min(24, max(4, terminalWidth - tokenWidth - versionWidth - 6 - "description".count))
+    let descriptionWidth = max("description".count, terminalWidth - tokenWidth - nameWidth - versionWidth - 6)
+    return InstalledTableWidths(token: tokenWidth, name: nameWidth, version: versionWidth, description: descriptionWidth)
+}
+
+private func installedTableRow(
+    token: String,
+    name: String,
+    version: String,
+    description: String,
+    widths: InstalledTableWidths,
+    boldToken: Bool = true
+) -> String {
+    let visibleToken = truncatedToWidth(token, width: widths.token)
+    let tokenText = boldToken ? Format.boldText(visibleToken) : visibleToken
+    let tokenCell = tokenText + String(repeating: " ", count: max(0, widths.token - visibleToken.count))
+    let nameCell = paddedToWidth(truncatedToWidth(name, width: widths.name), width: widths.name)
+    let versionCell = paddedToWidth(truncatedToWidth(version, width: widths.version), width: widths.version)
+    let descriptionCell = truncatedToWidth(description, width: widths.description)
+    return "\(tokenCell)  \(nameCell)  \(versionCell)  \(descriptionCell)"
+}
+
+/// Renders the installed-packages table (header plus one row per record).
+/// Records are in registry order (sorted by token). Empty input renders
+/// as nothing, matching search with no matches.
+func formatInstalledTable(records: [InstalledCaskRecord], terminalWidth: Int) -> String {
+    guard !records.isEmpty else { return "" }
+
+    let widths = installedTableWidths(records: records, terminalWidth: terminalWidth)
+    let header = installedTableRow(token: "token", name: "name", version: "version", description: "description", widths: widths, boldToken: false)
+    let separator = [
+        String(repeating: "-", count: widths.token),
+        String(repeating: "-", count: widths.name),
+        String(repeating: "-", count: widths.version),
+        String(repeating: "-", count: widths.description),
+    ].joined(separator: "  ")
+    let rows = records.map { record in
+        installedTableRow(
+            token: record.token,
+            name: record.name.joined(separator: ", "),
+            version: record.version ?? "",
+            description: record.desc ?? "",
+            widths: widths
+        ) + "\n"
+    }
+    return header + "\n" + separator + "\n" + rows.joined()
+}
+
+func runInstalled(cache: CachePaths) {
+    // The registry alone serves this command: no API fetch, so it works
+    // offline and lists exactly what spigot recorded as installed.
+    let records = InstalledStore.load(cache: cache)
+    stdoutWrite(formatInstalledTable(records: records, terminalWidth: terminalWidth()))
+}
+
+func runInfo(name: String, api: BrewAPI, cache: CachePaths) async throws {
+    let cask = try await api.fetchCask(name)
+    let installedTokens = InstalledStore.installedTokens(cache: cache)
+    let isInstalled = installedTokens.contains(cask.token) || installedTokens.contains(name)
+    stdoutWrite(formatInfo(displayName: name, cask: cask, isInstalled: isInstalled))
+}
+
+func runSearch(query: String, api: BrewAPI, cache: CachePaths) async throws {
     let regex = try compileSearchRegex(query)
 
     // One list request serves every match: its entries already carry the
@@ -194,8 +293,13 @@ func runSearch(query: String, api: BrewAPI) async throws {
 
     // Stream the table: print the header as soon as the matched tokens
     // (hence the column widths) are known, then each row as it comes.
+    // Installed matches get a green check after their token; the check
+    // counts towards the token column width computed here.
+    let installedTokens = InstalledStore.installedTokens(cache: cache)
     let widths = searchTableWidths(
-        maxTokenWidth: matched.map { $0.token.count }.max() ?? 0,
+        maxTokenWidth: matched.map {
+            $0.token.count + (installedTokens.contains($0.token) ? 2 : 0)
+        }.max() ?? 0,
         terminalWidth: terminalWidth()
     )
     stdoutWrite(formatSearchHeader(widths))
@@ -204,7 +308,8 @@ func runSearch(query: String, api: BrewAPI) async throws {
             token: entry.token,
             name: entry.name,
             description: entry.desc,
-            widths: widths
+            widths: widths,
+            isInstalled: installedTokens.contains(entry.token)
         ))
     }
 }
@@ -218,6 +323,7 @@ func formatHelp(programName: String) -> String {
     \(Format.boldText("install")) \(Format.italicText("<package>"))    Install a package.
     \(Format.boldText("info")) \(Format.italicText("<package>"))       View info about a package.
     \(Format.boldText("search")) \(Format.italicText("<query>"))       Search for packages by token.
+    \(Format.boldText("installed"))            List installed packages.
     \(Format.boldText("remove")) \(Format.italicText("<package>"))     Remove a package.
     \(Format.boldText("clean"))                Delete the cache.
     """ + "\n"

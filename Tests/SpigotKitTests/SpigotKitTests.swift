@@ -336,6 +336,7 @@ private func tokenMatchesNoThrow(query: String, token: String) -> Bool {
     \(bold)install\(reset) \(italic)<package>\(reset)    Install a package.
     \(bold)info\(reset) \(italic)<package>\(reset)       View info about a package.
     \(bold)search\(reset) \(italic)<query>\(reset)       Search for packages by token.
+    \(bold)installed\(reset)            List installed packages.
     \(bold)remove\(reset) \(italic)<package>\(reset)     Remove a package.
     \(bold)clean\(reset)                Delete the cache.
     """ + "\n"
@@ -365,6 +366,21 @@ private func tokenMatchesNoThrow(query: String, token: String) -> Bool {
     • \(green)Firefox.app\(reset)
     """ + "\n"
     #expect(formatInfo(displayName: "firefox", cask: cask) == expected)
+}
+
+@Test func infoTextMarksInstalled() throws {
+    let cask = try decodeCask(#"{"token": "firefox", "name": ["Mozilla Firefox"], "desc": "Web browser", "artifacts": [{"app": ["Firefox.app"]}]}"#)
+    let bold = "\u{1B}[1m", italic = "\u{1B}[3m", green = "\u{1B}[32m", reset = "\u{1B}[0m"
+    let expected = """
+    \(bold)firefox\(reset) - Mozilla Firefox \(green)✓ installed\(reset)
+
+    \(italic)Web browser\(reset)
+
+    • \(green)Firefox.app\(reset)
+    """ + "\n"
+    #expect(formatInfo(displayName: "firefox", cask: cask, isInstalled: true) == expected)
+    // Not installed (the default) carries no mark.
+    #expect(!formatInfo(displayName: "firefox", cask: cask).contains("installed"))
 }
 
 @Test func infoTextWithBinaryArtifact() throws {
@@ -455,6 +471,34 @@ private func tokenMatchesNoThrow(query: String, token: String) -> Bool {
     #expect(plain.contains("…"))
 }
 
+@Test func searchTableMarksInstalledTokens() throws {
+    func fixture(_ json: String) throws -> Cask { try decodeCask(json) }
+    let sourcetree = try fixture(#"{"token": "sourcetree", "name": ["Atlassian SourceTree"], "desc": "Graphical client for Git version control", "artifacts": []}"#)
+    let firefox = try fixture(#"{"token": "firefox", "name": ["Mozilla Firefox"], "desc": "Web browser", "artifacts": []}"#)
+
+    let table = formatSearchTable(
+        results: [(token: "sourcetree", cask: sourcetree), (token: "firefox", cask: firefox)],
+        terminalWidth: 80,
+        installedTokens: ["firefox"]
+    )
+    let lines = table.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    #expect(lines[3].contains("\u{1B}[1mfirefox\u{1B}[0m \u{1B}[32m✓\u{1B}[0m"))
+    #expect(!lines[2].contains("✓"))
+
+    // The check counts towards the token column width, so plain-text
+    // rows still fit the terminal and the name columns stay aligned.
+    let plainLines = table
+        .replacingOccurrences(of: "\u{1B}\\[[0-9;]*m", with: "", options: .regularExpression)
+        .split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    #expect(plainLines.allSatisfy { $0.count <= 80 })
+    #expect(plainLines[3].contains("firefox ✓"))
+    func column(of needle: String, in line: String) -> Int {
+        let range = line.range(of: needle)!
+        return line.distance(from: line.startIndex, to: range.lowerBound)
+    }
+    #expect(column(of: "Mozilla Firefox", in: plainLines[3]) == column(of: "Atlassian SourceTree", in: plainLines[2]))
+}
+
 @Test func jsonValueRendering() throws {
     #expect(try decodeJSONValue(#"{"b": 1, "a": [true, null, "x"]}"#).jsonString() == #"{"a":[true,null,"x"],"b":1}"#)
     #expect(try decodeJSONValue(#""hi\"there""#).jsonString() == #""hi\"there""#)
@@ -516,6 +560,68 @@ private func tokenMatchesNoThrow(query: String, token: String) -> Bool {
         formatSearchRow(token: "aldente", name: [], description: nil, widths: widths)
             == "\(bold)aldente\(reset)           \n"
     )
+
+    // An installed row puts a green check after the token, inside the
+    // token column's width.
+    let green = "\u{1B}[32m"
+    let wideWidths = SearchTableWidths(token: 9, name: 7, description: 11)
+    #expect(
+        formatSearchRow(token: "aldente", name: ["AlDente"], description: "Menu bar tool to limit charging", widths: wideWidths, isInstalled: true)
+            == "\(bold)aldente\(reset) \(green)✓\(reset)  AlDente  Menu bar t…\n"
+    )
+}
+
+@Test func installedTableRendering() {
+    let date = Date(timeIntervalSince1970: 1_700_000_000)
+    let records = [
+        InstalledCaskRecord(token: "firefox", name: ["Mozilla Firefox"], desc: "Web browser", version: "143.0.1", installedAt: date, artifacts: []),
+        InstalledCaskRecord(token: "stats", name: ["Stats"], installedAt: date, artifacts: []),
+    ]
+
+    let table = formatInstalledTable(records: records, terminalWidth: 80)
+    let lines = table.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    #expect(lines.count == 5) // header, separator, 2 rows, trailing empty
+    #expect(lines[0].contains("token"))
+    #expect(lines[0].contains("name"))
+    #expect(lines[0].contains("version"))
+    #expect(lines[0].contains("description"))
+    #expect(!lines[0].contains("\u{1B}")) // header is not bold
+    #expect(lines[1].allSatisfy { $0 == "-" || $0 == " " })
+    #expect(lines[2].contains("\u{1B}[1mfirefox\u{1B}[0m")) // token bold
+    #expect(lines[2].contains("Mozilla Firefox"))
+    #expect(lines[2].contains("143.0.1"))
+    #expect(lines[2].contains("Web browser"))
+    #expect(lines[3].contains("\u{1B}[1mstats\u{1B}[0m"))
+    #expect(lines[3].contains("Stats"))
+    #expect(!lines[3].contains("143.0.1")) // missing version renders blank
+
+    // No installed packages renders nothing, like search with no matches.
+    #expect(formatInstalledTable(records: [], terminalWidth: 80) == "")
+
+    // Overlong fields are truncated to fit a narrow terminal.
+    let longRecord = InstalledCaskRecord(
+        token: "firefox", name: ["Mozilla Firefox"],
+        desc: "Web browser, with a very long description to truncate",
+        version: "143.0.1", installedAt: date, artifacts: []
+    )
+    let narrow = formatInstalledTable(records: [longRecord], terminalWidth: 40)
+    let plain = narrow.replacingOccurrences(
+        of: "\u{1B}\\[[0-9;]*m",
+        with: "",
+        options: .regularExpression
+    )
+    #expect(plain.split(separator: "\n").allSatisfy { $0.count <= 40 })
+    #expect(plain.contains("…"))
+}
+
+@Test func installedTableWidthsLayout() {
+    let date = Date(timeIntervalSince1970: 1_700_000_000)
+    let records = [
+        InstalledCaskRecord(token: "firefox", name: ["Mozilla Firefox"], version: "143.0.1", installedAt: date, artifacts: []),
+        InstalledCaskRecord(token: "stats", name: ["Stats"], installedAt: date, artifacts: []),
+    ]
+    #expect(installedTableWidths(records: records, terminalWidth: 80) == InstalledTableWidths(token: 7, name: 24, version: 7, description: 36))
+    #expect(installedTableWidths(records: records, terminalWidth: 40) == InstalledTableWidths(token: 7, name: 9, version: 7, description: 11))
 }
 
 @Test func caskSearchEntryDecoding() throws {
@@ -1038,4 +1144,47 @@ private var testArtifactPaths: ArtifactPaths {
         cache.downloadFilePath(for: "firefox", urlString: "https://example.com/Firefox.dmg?x=1")
             == "\(home)/.cache/spigot/dl/firefox/Firefox.dmg"
     )
+}
+
+@Test func sudoArgumentsNeverPrompt() {
+    // Privileged commands run non-interactively against credentials
+    // validated beforehand (-n), never letting sudo read a password
+    // from a background-process-group child or a missing tty.
+    #expect(
+        sudoNonInteractiveArguments("/usr/sbin/installer", ["-pkg", "Foo.pkg", "-target", "/"])
+            == ["-n", "/usr/sbin/installer", "-pkg", "Foo.pkg", "-target", "/"]
+    )
+    #expect(
+        sudoNonInteractiveArguments("rm", ["-rf", "--", "/Applications/Foo.app"])
+            == ["-n", "rm", "-rf", "--", "/Applications/Foo.app"]
+    )
+    // Password validation feeds sudo on stdin with no prompt of its own.
+    #expect(sudoStdinValidationArguments() == ["-S", "-p", "", "-v"])
+}
+
+@Test func strippedPasswordDataOnlyDropsTheLineEnding() {
+    #expect(strippedPasswordData(Data("secret\n".utf8)) == Data("secret".utf8))
+    #expect(strippedPasswordData(Data("secret\r\n".utf8)) == Data("secret".utf8))
+    #expect(strippedPasswordData(Data("secret".utf8)) == Data("secret".utf8))
+    // Spaces (even trailing) and interior newlines are password bytes.
+    #expect(strippedPasswordData(Data("a b \n".utf8)) == Data("a b ".utf8))
+    #expect(strippedPasswordData(Data("\n".utf8)).isEmpty)
+    #expect(strippedPasswordData(Data()).isEmpty)
+}
+
+@Test func sudoCredentialsCheckNeverHangsWithoutACache() {
+    // With no cached credentials `sudo -n true` must fail immediately;
+    // that is what lets ensureSudoCredentials decide to ask (terminal
+    // or graphical dialog) instead of hanging. This holds whether or
+    // not a valid cache happens to exist on the test machine: either
+    // way the call returns promptly with a definite answer.
+    _ = sudoCredentialsValid()
+}
+
+@Test func validateSudoPasswordRejectsWrongPasswordPromptly() {
+    // A wrong password fed on stdin must be rejected, not retried
+    // against a terminal forever. (Only run when no valid credential
+    // cache exists, so the password is actually consulted.)
+    guard !sudoCredentialsValid() else { return }
+    #expect(!validateSudoPassword(Data("spigot-definitely-wrong-password".utf8)))
 }

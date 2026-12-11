@@ -1,5 +1,6 @@
 import CoreText
 import CryptoKit
+import Darwin
 import Foundation
 
 /// Paths of the cache directories under `~/.cache/spigot/`, mirroring the
@@ -78,6 +79,7 @@ public enum SystemTool {
     public static let sudo = "/usr/bin/sudo"
     public static let git = "/usr/bin/git"
     public static let pkgutil = "/usr/sbin/pkgutil"
+    public static let osascript = "/usr/bin/osascript"
 }
 
 @discardableResult
@@ -205,6 +207,225 @@ func runProcessCapturingStdout(
 
     let status = process.terminationReason == .exit ? process.terminationStatus : 1
     return (status, box.get())
+}
+
+/// The arguments for running a command through sudo without ever letting
+/// sudo prompt: authentication happens separately (see
+/// ensureSudoCredentials), so -n makes an expired credential cache fail
+/// fast instead of hanging on a prompt nobody can answer.
+func sudoNonInteractiveArguments(_ executable: String, _ arguments: [String]) -> [String] {
+    ["-n", executable] + arguments
+}
+
+/// A password collected by spigot itself, handed to sudo on stdin for one
+/// validation run. The empty prompt keeps sudo from printing a second
+/// Password line next to the one spigot already showed.
+func sudoStdinValidationArguments() -> [String] {
+    ["-S", "-p", "", "-v"]
+}
+
+/// Where a sudo password came from — or why there is none. cancelled
+/// (EOF/empty at a prompt that did appear) is kept distinct from
+/// unavailable (no way to ask) so a terminal user who bailed out is not
+/// then surprised by a graphical dialog.
+enum PasswordPromptResult: Equatable {
+    case password(Data)
+    case cancelled
+    case unavailable
+}
+
+/// Drops one trailing newline (and a CR before it) from password input
+/// read off a tty or printed by the dialog helper. Nothing else is
+/// trimmed: passwords may contain spaces, including trailing ones.
+func strippedPasswordData(_ raw: Data) -> Data {
+    var bytes = [UInt8](raw)
+    if bytes.last == 0x0A {
+        bytes.removeLast()
+        if bytes.last == 0x0D {
+            bytes.removeLast()
+        }
+    }
+    return Data(bytes)
+}
+
+/// Terminal state to restore if the process is interrupted at the
+/// password prompt, so Ctrl-C there cannot leave echo disabled.
+nonisolated(unsafe) private var passwordPromptTerminal: (fd: Int32, original: termios)?
+
+private func restorePasswordPromptTerminalOnSignal(_ signalNumber: Int32) {
+    if let terminal = passwordPromptTerminal {
+        var original = terminal.original
+        _ = tcsetattr(terminal.fd, TCSANOW, &original)
+    }
+    _exit(128 + signalNumber)
+}
+
+/// Reads a password from the controlling terminal (/dev/tty), in this
+/// process. Reading it here — instead of letting a sudo child read its
+/// tty — is the point: Process puts each child in its own process group,
+/// background relative to the terminal, so a sudo child's read from
+/// /dev/tty is stopped by SIGTTIN before a keystroke can reach it and
+/// the install hangs at an unanswerable prompt. Spigot itself is in the
+/// shell's foreground group, so it can read normally. Opening /dev/tty
+/// directly also works when stdin/stdout were redirected.
+func readPasswordFromControllingTerminal() -> PasswordPromptResult {
+    let fd = open("/dev/tty", O_RDWR)
+    guard fd >= 0 else { return .unavailable }
+    defer { close(fd) }
+
+    var original = termios()
+    guard tcgetattr(fd, &original) == 0 else { return .unavailable }
+
+    let prompt = "spigot needs administrator privileges to continue.\nPassword: "
+    _ = prompt.withCString { write(fd, $0, strlen($0)) }
+
+    passwordPromptTerminal = (fd, original)
+    let previousInterrupt = signal(SIGINT, restorePasswordPromptTerminalOnSignal)
+    let previousTerminate = signal(SIGTERM, restorePasswordPromptTerminalOnSignal)
+    defer {
+        passwordPromptTerminal = nil
+        _ = signal(SIGINT, previousInterrupt)
+        _ = signal(SIGTERM, previousTerminate)
+    }
+
+    var noEcho = original
+    noEcho.c_lflag &= ~UInt(ECHO) & ~UInt(ECHONL)
+    guard tcsetattr(fd, TCSANOW, &noEcho) == 0 else { return .unavailable }
+
+    // Canonical mode stays on, so line editing (backspace etc.) is the
+    // terminal's; echo is the only thing disabled, as with sudo itself.
+    var raw = Data()
+    while true {
+        var byte: UInt8 = 0
+        let count = read(fd, &byte, 1)
+        if count == 0 {
+            break // EOF (Ctrl-D)
+        }
+        if count < 0 {
+            if errno == EINTR { continue }
+            break
+        }
+        if byte == 0x0A {
+            raw.append(byte)
+            break
+        }
+        if raw.count < 4096 {
+            raw.append(byte)
+        }
+    }
+
+    var restored = original
+    _ = tcsetattr(fd, TCSANOW, &restored)
+    _ = "\n".withCString { write(fd, $0, strlen($0)) }
+
+    let password = strippedPasswordData(raw)
+    return raw.isEmpty ? .cancelled : .password(password)
+}
+
+/// Asks for the password graphically: an osascript hidden-answer dialog
+/// in the user's GUI session. This is the fallback for processes with no
+/// controlling terminal — the GUI app launched from Finder above all —
+/// where a terminal prompt cannot be shown at all. It needs no text
+/// interpolation (the message is fixed), so script quoting cannot be
+/// broken by a password or a path. Cancel/error yields unavailable;
+/// an empty answer yields cancelled.
+func readPasswordFromGraphicalDialog() -> PasswordPromptResult {
+    let script = """
+        set theResponse to display dialog "Spigot needs your password to continue with administrator privileges." default answer "" with hidden answer buttons {"Cancel", "OK"} default button "OK" cancel button "Cancel"
+        return text returned of theResponse
+        """
+    let result = runProcessCapturingStdout(SystemTool.osascript, arguments: ["-e", script])
+    guard result.status == 0 else { return .unavailable }
+    let password = strippedPasswordData(result.stdout)
+    return password.isEmpty ? .cancelled : .password(password)
+}
+
+/// Collects a sudo password: from /dev/tty when this process has a
+/// controlling terminal, otherwise from a graphical dialog. A terminal
+/// that answered with EOF (cancelled) does not fall through to the
+/// dialog — the user was asked and declined there already.
+func obtainSudoPassword() -> PasswordPromptResult {
+    let terminalResult = readPasswordFromControllingTerminal()
+    switch terminalResult {
+    case .password, .cancelled:
+        return terminalResult
+    case .unavailable:
+        return readPasswordFromGraphicalDialog()
+    }
+}
+
+/// True when sudo's credential cache already covers us, so no prompt of
+/// any kind is needed. -n guarantees this check itself never prompts.
+func sudoCredentialsValid() -> Bool {
+    runProcess(
+        SystemTool.sudo,
+        arguments: ["-n", "true"],
+        stdin: .nullDevice,
+        stdoutToNull: true,
+        stderrToNull: true
+    ) == 0
+}
+
+/// Validates (and caches, per sudo's timestamp rules) a collected
+/// password by feeding it to sudo -v on stdin.
+func validateSudoPassword(_ password: Data) -> Bool {
+    var input = password
+    input.append(0x0A)
+    return runProcess(
+        SystemTool.sudo,
+        arguments: sudoStdinValidationArguments(),
+        stdin: .data(input)
+    ) == 0
+}
+
+/// Makes sure sudo will run commands without prompting, prompting the
+/// user — terminal or graphical dialog — only when the credential cache
+/// does not already cover us. An explicitly configured SUDO_ASKPASS
+/// helper is honoured first, via sudo's own -A support. Returns false
+/// (without ever waiting on an unanswerable prompt) when no password
+/// could be collected or sudo rejected it.
+func ensureSudoCredentials() -> Bool {
+    if sudoCredentialsValid() {
+        return true
+    }
+    if ProcessInfo.processInfo.environment["SUDO_ASKPASS"]?.isEmpty == false {
+        return runProcess(SystemTool.sudo, arguments: ["-A", "-v"], stdin: .nullDevice) == 0
+    }
+    switch obtainSudoPassword() {
+    case .password(let password):
+        return validateSudoPassword(password)
+    case .cancelled, .unavailable:
+        return false
+    }
+}
+
+/// Runs a command through sudo, authenticating first with
+/// ensureSudoCredentials() and then invoking sudo with -n, so the
+/// command itself owns its stdin/stdout exactly as the caller specified
+/// (a pkg installer on /dev/null, a script on its canned input, ...)
+/// while sudo never waits for a password. The reporter is paused for
+/// the whole operation so a terminal prompt — or a graphical dialog —
+/// is not fought by the CLI spinner. Returns 1 without running anything
+/// when authentication fails or is unavailable.
+@discardableResult
+func runPrivileged(
+    _ executable: String,
+    arguments: [String],
+    stdin: ProcessStdin = .inherit,
+    stdoutToNull: Bool = false,
+    stderrToNull: Bool = false,
+    reporter: (any ProgressReporting)? = nil
+) -> Int32 {
+    reporter?.pause()
+    defer { reporter?.resume() }
+    guard ensureSudoCredentials() else { return 1 }
+    return runProcess(
+        SystemTool.sudo,
+        arguments: sudoNonInteractiveArguments(executable, arguments),
+        stdin: stdin,
+        stdoutToNull: stdoutToNull,
+        stderrToNull: stderrToNull
+    )
 }
 
 /// Streaming SHA-256 hex digest of a file (the equivalent of
@@ -498,9 +719,7 @@ func installByCopying(
     }
     removePathIfExists(destination)
     if FileManager.default.fileExists(atPath: destination) {
-        reporter?.pause()
-        let rmStatus = runProcess(SystemTool.sudo, arguments: ["rm", "-rf", "--", destination])
-        reporter?.resume()
+        let rmStatus = runPrivileged("rm", arguments: ["-rf", "--", destination], reporter: reporter)
         guard rmStatus == 0, !FileManager.default.fileExists(atPath: destination) else {
             removePathIfExists(stage)
             return 1
@@ -621,14 +840,20 @@ func unregisterFont(at path: String) -> Bool {
 }
 
 /// Runs a cask's `installer` script artifact, via sudo when it asks for it.
-func runInstallerScript(_ plan: InstallerScriptPlan) -> Int32 {
+func runInstallerScript(
+    _ plan: InstallerScriptPlan,
+    reporter: (any ProgressReporting)? = nil
+) -> Int32 {
     let stdin: ProcessStdin = plan.inputData.map { ProcessStdin.data($0) } ?? .inherit
     if plan.useSudo {
-        return runProcess(
-            SystemTool.sudo,
-            arguments: [plan.executablePath] + plan.arguments,
+        // Authentication is settled before sudo runs (and never reads
+        // the script's stdin), so the canned input reaches the script.
+        return runPrivileged(
+            plan.executablePath,
+            arguments: plan.arguments,
             stdin: stdin,
-            stderrToNull: plan.suppressStderr
+            stderrToNull: plan.suppressStderr,
+            reporter: reporter
         )
     }
     return runProcess(
@@ -904,17 +1129,16 @@ public func extractAndInstallArtifacts(
         case "pkg":
             let packageFile = pkgFile(from: artifact) ?? ""
             reporter?.setMessage("Installing pkg \(packageFile)")
-            // `sudo` needs the terminal for its password prompt.
-            reporter?.pause()
-            let status = runProcess(
-                SystemTool.sudo,
-                arguments: [
-                    SystemTool.installer, "-pkg", joinPath(extractOut, packageFile), "-target", "/",
-                ],
+            // runPrivileged authenticates first (terminal prompt in the
+            // CLI, graphical dialog in the GUI) and then runs installer
+            // via sudo -n, so installer's /dev/null stdin is fine.
+            let status = runPrivileged(
+                SystemTool.installer,
+                arguments: ["-pkg", joinPath(extractOut, packageFile), "-target", "/"],
                 stdin: .nullDevice,
-                stdoutToNull: true
+                stdoutToNull: true,
+                reporter: reporter
             )
-            reporter?.resume()
             outcomes.append(ArtifactOutcome(
                 kind: kind,
                 name: pathBaseName(packageFile),
@@ -973,7 +1197,7 @@ public func extractAndInstallArtifacts(
                 // Installer scripts may prompt or print substantial output
                 // of their own; give them the terminal.
                 reporter?.pause()
-                let status = runInstallerScript(plan)
+                let status = runInstallerScript(plan, reporter: reporter)
                 reporter?.resume()
                 outcomes.append(ArtifactOutcome(kind: kind, name: installerName, succeeded: status == 0, isExecutable: true))
             } else {
@@ -1017,10 +1241,7 @@ func removeInstalledPath(_ path: String, home: String, reporter: (any ProgressRe
         try FileManager.default.removeItem(atPath: path)
         return 0
     } catch {
-        reporter?.pause()
-        let status = runProcess(SystemTool.sudo, arguments: ["rm", "-rf", "--", path])
-        reporter?.resume()
-        return status
+        return runPrivileged("rm", arguments: ["-rf", "--", path], reporter: reporter)
     }
 }
 
@@ -1083,15 +1304,13 @@ public func removeDeclaredArtifacts(
     var outcomes: [ArtifactOutcome] = []
 
     func forgetPkgutilIDs(_ ids: [String]) -> [Bool] {
-        reporter?.pause()
         var results: [Bool] = []
         for id in ids {
             forgottenIDs.insert(id)
             results.append(
-                runProcess(SystemTool.sudo, arguments: [SystemTool.pkgutil, "--forget", id], stdoutToNull: true) == 0
+                runPrivileged(SystemTool.pkgutil, arguments: ["--forget", id], stdoutToNull: true, reporter: reporter) == 0
             )
         }
-        reporter?.resume()
         return results
     }
 

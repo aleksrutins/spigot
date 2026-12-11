@@ -70,6 +70,7 @@ export PATH="$HOME/.local/share/spigot/bin:$PATH"
 spigot search aldente      # find casks by token (regex)
 spigot info firefox        # name, description, artifacts it would install
 spigot install stats       # download → verify → extract → install
+spigot installed           # list recorded installs (offline, from the registry)
 spigot remove stats        # remove exactly what was installed
 spigot clean               # delete the download cache
 ```

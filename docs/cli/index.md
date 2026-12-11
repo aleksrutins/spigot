@@ -18,12 +18,14 @@ Commands:
 install <package>    Install a package.
 info <package>       View info about a package.
 search <query>       Search for packages by token.
+installed            List installed packages.
 remove <package>     Remove a package.
 clean                Delete the cache.
 ```
 
 Aliases: `i`, `in`, `s` for `install`/`info`/`search`; `rm` and
-`uninstall` for `remove`. Running with no/invalid command prints usage
+`uninstall` for `remove`; `list` and `ls` for `installed`. Running with
+no/invalid command prints usage
 and exits `0`; a missing required argument prints usage and exits `1`.
 
 ## Commands
@@ -34,7 +36,9 @@ Prints matches as a `token / name / description` table sized to the
 terminal. The query is a **regular expression** matched against cask
 tokens (the equivalent of Homebrew's token search). One request to the
 cask-list endpoint serves every match — entries already carry name and
-description, so rows stream with no per-match fetches.
+description, so rows stream with no per-match fetches. Matches recorded
+as installed carry a green `✓` after their token (the check counts
+towards the token column's width).
 
 ```sh
 spigot search aldente
@@ -49,7 +53,8 @@ No matches prints nothing and exits `0`.
 
 Prints the bold token and friendly name, the italic description, and a
 bulleted list of the artifact file names it would install (green for
-apps, blue with `*` for executables, as in `ls -F`):
+apps, blue with `*` for executables, as in `ls -F`). When the package is
+recorded as installed, a green `✓ installed` follows the name:
 
 ```text
 sourcetree - Atlassian SourceTree
@@ -59,6 +64,15 @@ Graphical client for Git version control
 • Sourcetree.app
 • stree*
 ```
+
+### `installed`
+
+Prints the recorded installs as a `token` / `name` / `version` /
+`description` table sized to the terminal (sorted by token). The table
+comes from the registry (`~/.local/share/spigot/installed.json`) alone —
+no API fetch, so it works offline, and it lists exactly what `install`
+recorded (in either frontend). With nothing installed it prints nothing
+and exits `0`, like `search` with no matches. Aliases: `list`, `ls`.
 
 ### `install <package>`
 
@@ -114,7 +128,7 @@ are kept. Prints `🗑️ ~/.cache/spigot` on success.
 
 | Code | Meaning |
 |---|---|
-| `0` | Success (including usage with no/invalid command, and `search` with no matches) |
+| `0` | Success (including usage with no/invalid command, `search` with no matches, and `installed` with an empty registry) |
 | `1` | Missing required argument; any artifact failed; download/extract/mount/checksum failure; cask not found/invalid token; list-fetch or invalid-regex failure |
 
 ## Output streams

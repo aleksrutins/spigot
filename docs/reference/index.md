@@ -118,7 +118,7 @@ To cut a release: `git tag v0.4.0 && git push origin v0.4.0`.
 ```sh
 swift build            # library + CLI + app executable
 swift build -c release && install -m 0755 .build/release/spigot ~/.local/bin/spigot
-swift test             # 60 tests (Swift Testing)
+swift test             # 69 tests (Swift Testing)
 xcodegen generate && xcodebuild -project SpigotApp.xcodeproj \
   -scheme SpigotApp -configuration Release build   # the .app bundle
 zensical build         # this site → site/

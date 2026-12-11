@@ -28,7 +28,7 @@ enum CLI {
                     stdoutWrite(formatHelp(programName: programName))
                     return 1
                 }
-                try await runInfo(name: argument, api: api)
+                try await runInfo(name: argument, api: api, cache: cache)
             case "install", "i":
                 guard requireArgument() else {
                     stdoutWrite(formatHelp(programName: programName))
@@ -107,7 +107,9 @@ enum CLI {
                     stdoutWrite(formatHelp(programName: programName))
                     return 1
                 }
-                try await runSearch(query: argument, api: api)
+                try await runSearch(query: argument, api: api, cache: cache)
+            case "installed", "list", "ls":
+                runInstalled(cache: cache)
             default:
                 stdoutWrite(formatHelp(programName: programName))
                 return 0
